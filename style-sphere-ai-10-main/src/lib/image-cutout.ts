@@ -34,24 +34,75 @@ export function base64PngToFile(pngBase64: string, originalName: string): File {
   return new File([bytes], `${baseName}-cutout.png`, { type: "image/png" });
 }
 
-export async function processGarmentCutout(file: File): Promise<CutoutProcessResult> {
-  const originalPreviewUrl = URL.createObjectURL(file);
+/**
+ * Resizes and normalizes uploaded garment photos to a web-safe JPEG (<= 1280px)
+ * so high-resolution phone photos don't exceed Vercel's 4.5MB serverless body limit
+ * and non-JPEG formats always render reliably in browsers & Three.js.
+ */
+async function prepareGarmentImageForUpload(file: File): Promise<File> {
+  if (typeof document === "undefined") return file;
+  const url = URL.createObjectURL(file);
   try {
-    const imageBase64 = await fileToBase64(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not decode image"));
+      el.src = url;
+    });
+    const maxDim = 1280;
+    const w = img.naturalWidth || 1;
+    const h = img.naturalHeight || 1;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const targetW = Math.max(1, Math.round(w * scale));
+    const targetH = Math.max(1, Math.round(h * scale));
+
+    // Keep small standard PNG/JPEG/WebP files untouched unless oversized
+    if (scale === 1 && file.size <= 1_400_000 && /^image\/(png|jpeg|webp)$/.test(file.type)) {
+      return file;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const isPng = file.type === "image/png";
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, isPng ? "image/png" : "image/jpeg", 0.88),
+    );
+    if (!blob) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "garment";
+    return new File([blob], `${baseName}.${isPng ? "png" : "jpg"}`, {
+      type: blob.type,
+    });
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function processGarmentCutout(file: File): Promise<CutoutProcessResult> {
+  const normalizedFile = await prepareGarmentImageForUpload(file);
+  const originalPreviewUrl = URL.createObjectURL(normalizedFile);
+  try {
+    const imageBase64 = await fileToBase64(normalizedFile);
     const result = await removeGarmentBackground({
       data: {
         imageBase64,
-        mimeType: file.type || "image/jpeg",
-        fileName: file.name,
+        mimeType: normalizedFile.type || "image/jpeg",
+        fileName: normalizedFile.name,
       },
     });
 
     if (result.ok && result.pngBase64) {
-      const processedFile = base64PngToFile(result.pngBase64, file.name);
+      const processedFile = base64PngToFile(result.pngBase64, normalizedFile.name);
       const previewUrl = URL.createObjectURL(processedFile);
       return {
         processedFile,
-        originalFile: file,
+        originalFile: normalizedFile,
         previewUrl,
         originalPreviewUrl,
         bgRemoved: true,
@@ -61,8 +112,8 @@ export async function processGarmentCutout(file: File): Promise<CutoutProcessRes
     }
 
     return {
-      processedFile: file,
-      originalFile: file,
+      processedFile: normalizedFile,
+      originalFile: normalizedFile,
       previewUrl: originalPreviewUrl,
       originalPreviewUrl,
       bgRemoved: false,
@@ -72,8 +123,8 @@ export async function processGarmentCutout(file: File): Promise<CutoutProcessRes
     };
   } catch (error) {
     return {
-      processedFile: file,
-      originalFile: file,
+      processedFile: normalizedFile,
+      originalFile: normalizedFile,
       previewUrl: originalPreviewUrl,
       originalPreviewUrl,
       bgRemoved: false,

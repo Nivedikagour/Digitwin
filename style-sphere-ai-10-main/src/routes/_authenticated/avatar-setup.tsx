@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Video,
   Ruler,
@@ -22,15 +22,11 @@ import { Aurora } from "@/components/Aurora";
 import { AvaturnCreatorModal } from "@/components/AvaturnCreator";
 import { useAuth } from "@/hooks/useAuth";
 import { saveProfile, uploadToWardrobe } from "@/lib/wardrobe.api";
-import {
-  generatePrivacyAvatar,
-  generateVideoAvatar,
-  getAvatarProviderStatus,
-} from "@/lib/avatar.functions";
+import { generatePrivacyAvatar, generateVideoAvatar } from "@/lib/avatar.functions";
 import { fileToBase64 } from "@/lib/image-cutout";
 import { analyzeFacePhoto, type FaceQualityReport } from "@/lib/face-analysis";
 import { extractVideoFrames } from "@/lib/video-frames";
-import type { AvatarProviderId, AvatarStyleMode } from "@/server/avatar/types";
+import type { AvatarStyleMode } from "@/server/avatar/types";
 
 export const Route = createFileRoute("/_authenticated/avatar-setup")({
   head: () => ({
@@ -39,13 +35,13 @@ export const Route = createFileRoute("/_authenticated/avatar-setup")({
       {
         name: "description",
         content:
-          "Scan with Avaturn 3D Studio, upload a 360° video, or use Privacy Mode (face photo + measurements) to build your 3D twin.",
+          "Use the live 3D Studio, upload a 360° video, or add a face photo & measurements to build your 3D twin.",
       },
       { property: "og:title", content: "Build Your 3D Twin — DigiTwin" },
       {
         property: "og:description",
         content:
-          "Choose Avaturn 3D Studio, 360° video scan, or Privacy-First face + measurements to generate your 3D twin.",
+          "Create your personalized 3D fashion twin from live 3D scan, 360° video, or face photo and measurements.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -55,22 +51,15 @@ export const Route = createFileRoute("/_authenticated/avatar-setup")({
 });
 
 type Mode = null | "video" | "describe";
-type ProviderChoice = "auto" | AvatarProviderId;
 
 function AvatarSetup() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user } = useAuth();
   const [mode, setMode] = useState<Mode>(null);
-  const [showAvaturn, setShowAvaturn] = useState(false);
+  const [showStudio, setShowStudio] = useState(false);
 
-  const { data: capabilities } = useQuery({
-    queryKey: ["avatar-provider-status"],
-    queryFn: () => getAvatarProviderStatus(),
-    staleTime: 5 * 60 * 1000,
-  });
-
-  const handleAvaturnExport = useCallback(
+  const handleStudioExport = useCallback(
     async (glbFile: File, meta: { avatarId: string; gender: string }) => {
       if (!user) return;
       const glbPath = await uploadToWardrobe(user.id, glbFile, "avatars");
@@ -82,11 +71,12 @@ function AvatarSetup() {
         avatar_status: "ready",
         avatar_style: "realistic",
         avatar_job_id: meta.avatarId || null,
+        gender: meta.gender || undefined,
         onboarded: true,
       });
       await qc.invalidateQueries({ queryKey: ["profile", user.id] });
-      toast.success("Avaturn 3D twin imported to DigiTwin!");
-      setShowAvaturn(false);
+      toast.success("Your 3D twin is ready!");
+      setShowStudio(false);
       navigate({ to: "/try-on" });
     },
     [user, qc, navigate],
@@ -103,36 +93,21 @@ function AvatarSetup() {
             </span>
             <span className="font-display text-lg font-semibold tracking-tight">DigiTwin</span>
           </Link>
-          <span className="glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs text-muted-foreground">
-            <Sparkles className="size-3.5 text-primary" />
-            Pipeline: Avaturn SDK → KeenFace → Korean AI
-          </span>
         </div>
 
-        {mode === null && (
-          <ModeChooser onPick={setMode} onOpenAvaturn={() => setShowAvaturn(true)} />
-        )}
-        {mode === "video" && <VideoScan onBack={() => setMode(null)} capabilities={capabilities} />}
+        {mode === null && <ModeChooser onPick={setMode} onOpenStudio={() => setShowStudio(true)} />}
+        {mode === "video" && <VideoScan onBack={() => setMode(null)} />}
         {mode === "describe" && (
-          <DescribeBody
-            onBack={() => setMode(null)}
-            capabilities={capabilities}
-            onOpenAvaturn={() => setShowAvaturn(true)}
-          />
+          <DescribeBody onBack={() => setMode(null)} onOpenStudio={() => setShowStudio(true)} />
         )}
       </div>
 
-      {showAvaturn && (
-        <AvaturnCreatorModal
-          onExported={handleAvaturnExport}
-          onClose={() => setShowAvaturn(false)}
-        />
+      {showStudio && (
+        <AvaturnCreatorModal onExported={handleStudioExport} onClose={() => setShowStudio(false)} />
       )}
     </div>
   );
 }
-
-type Capabilities = Awaited<ReturnType<typeof getAvatarProviderStatus>> | undefined;
 
 function StyleModeSelector({
   value,
@@ -153,14 +128,14 @@ function StyleModeSelector({
           }`}
         >
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Sparkles className="size-4" /> Mode A · Realistic 3D Twin
+            <Sparkles className="size-4" /> Realistic 3D Twin
           </div>
           <p
             className={`mt-1 text-xs leading-relaxed ${
               value === "realistic" ? "text-primary-foreground/85" : "text-muted-foreground"
             }`}
           >
-            Avaturn / KeenFace 3D twin with automatic Korean AI fallback if API fails.
+            Lifelike 3D proportions, natural skin tone, and facial likeness tailored to you.
           </p>
         </button>
 
@@ -172,14 +147,15 @@ function StyleModeSelector({
           }`}
         >
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Wand2 className="size-4" /> Mode B · Korean AI Reels Style
+            <Wand2 className="size-4" /> Korean Reels 3D Style
           </div>
           <p
             className={`mt-1 text-xs leading-relaxed ${
               value === "stylized" ? "text-primary-foreground/85" : "text-muted-foreground"
             }`}
           >
-            Soft glowing 3D animation aesthetic retaining your true skin tone, hair & body fit.
+            Soft editorial 3D animation aesthetic retaining your true skin tone, hair &amp; body
+            fit.
           </p>
         </button>
       </div>
@@ -189,31 +165,31 @@ function StyleModeSelector({
 
 function ModeChooser({
   onPick,
-  onOpenAvaturn,
+  onOpenStudio,
 }: {
   onPick: (m: Mode) => void;
-  onOpenAvaturn: () => void;
+  onOpenStudio: () => void;
 }) {
   const options = [
     {
       id: "describe" as const,
       icon: Ruler,
-      title: "Privacy-First (Face + Measurements)",
-      body: "Upload a face photo and body measurements — or launch Avaturn Studio. Automatically falls back to KeenFace or Korean AI mode.",
+      title: "Face Photo & Measurements",
+      body: "Upload a face photo and enter your body measurements to sculpt a tailored 3D twin.",
       points: [
-        "No full-body photo/video needed",
-        "Avaturn → KeenFace → Korean AI cascade",
-        "Saves credits when using measurements only",
+        "No full-body photo or video needed",
+        "Matches your real skin tone, hair & proportions",
+        "Supports Realistic & Korean Reels styles",
       ],
     },
     {
       id: "video" as const,
       icon: Video,
       title: "Full 360° Body Video",
-      body: "Upload a short 10–15s 360° turn video. Keyframes are extracted automatically in-browser for 3D reconstruction.",
+      body: "Upload a short 10–15s 360° turn video. Key angles are extracted automatically for 3D reconstruction.",
       points: [
-        "SAM 3D Body / Avaturn / KeenFace keyframes",
-        "Korean AI Reels fallback included",
+        "Automatic keyframe & silhouette extraction",
+        "True-to-you skin tone & hair matching",
         "Replace anytime",
       ],
     },
@@ -228,7 +204,7 @@ function ModeChooser({
         How should we build your 3D twin?
       </h1>
       <p className="mt-4 max-w-xl text-sm leading-relaxed text-muted-foreground">
-        Your 3D twin powers virtual try-on and fit predictions. Use Avaturn&apos;s live 3D scanner,
+        Your 3D twin powers virtual try-on and fit predictions. Launch the interactive 3D Studio,
         upload a 360° video, or enter your face &amp; measurements.
       </p>
 
@@ -238,21 +214,19 @@ function ModeChooser({
             <ScanFace className="size-5 text-primary-foreground" />
           </span>
           <div>
-            <h2 className="font-display text-lg font-semibold">
-              Avaturn Live 3D Scan &amp; Builder
-            </h2>
+            <h2 className="font-display text-lg font-semibold">Live 3D Scan &amp; Studio</h2>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              Interactive selfie-to-3D `.glb` generator powered by Avaturn SDK — exports directly
-              into DigiTwin&apos;s 3D Try-On stage.
+              Interactive selfie-to-3D studio — customize your likeness and export directly into
+              DigiTwin&apos;s Virtual Try-On stage.
             </p>
           </div>
         </div>
         <button
           type="button"
-          onClick={onOpenAvaturn}
+          onClick={onOpenStudio}
           className="cta inline-flex shrink-0 items-center gap-2 rounded-full px-5 py-3 text-sm font-semibold text-primary-foreground shadow-[var(--shadow-glow)] transition-transform hover:-translate-y-0.5"
         >
-          Launch Avaturn <ArrowRight className="size-4" />
+          Launch 3D Studio <ArrowRight className="size-4" />
         </button>
       </div>
 
@@ -304,12 +278,11 @@ function BackButton({ onBack }: { onBack: () => void }) {
   );
 }
 
-function VideoScan({ onBack, capabilities }: { onBack: () => void; capabilities: Capabilities }) {
+function VideoScan({ onBack }: { onBack: () => void }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user } = useAuth();
   const [video, setVideo] = useState<File | null>(null);
-  const [provider, setProvider] = useState<ProviderChoice>("auto");
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyleMode>("realistic");
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState("");
@@ -319,29 +292,37 @@ function VideoScan({ onBack, capabilities }: { onBack: () => void; capabilities:
     if (!user || !video) return;
     setBusy(true);
     try {
-      setStatusLabel("Extracting 360° keyframes…");
+      setStatusLabel("Extracting 360° angles…");
       const extractedFrames = await extractVideoFrames(video);
 
       setStatusLabel("Uploading scan…");
       const path = await uploadToWardrobe(user.id, video, "avatar");
 
-      setStatusLabel("Reconstructing 3D model…");
+      setStatusLabel("Sculpting your 3D twin…");
       const generated = await generateVideoAvatar({
         data: {
           videoStoragePath: path,
           extractedFrames,
-          provider: provider === "auto" ? undefined : provider,
           avatarStyle,
         },
       });
+      const traits = generated.detectedTraits;
       await saveProfile(user.id, {
         avatar_mode: "video",
         avatar_video_path: path,
-        avatar_glb_path: generated.avatarGlbPath ?? "/models/nivirobe-avatar.glb",
+        avatar_glb_path: generated.avatarGlbPath ?? null,
         avatar_head_glb_path: generated.avatarHeadGlbPath ?? null,
         avatar_provider: generated.provider,
         avatar_status: generated.status,
         avatar_style: generated.avatarStyle,
+        avatar_skin_hex: traits?.skinHex ?? undefined,
+        skin_tone: traits?.skinTone ?? undefined,
+        hair_style: traits?.hairStyle ?? undefined,
+        hair_color: traits?.hairColor ?? undefined,
+        face_shape: traits?.faceShape ?? undefined,
+        eye_shape: traits?.eyeShape ?? undefined,
+        eye_color: traits?.eyeColor ?? undefined,
+        gender: traits?.gender ?? undefined,
         avatar_job_id: generated.jobId ?? null,
         onboarded: true,
       });
@@ -356,22 +337,6 @@ function VideoScan({ onBack, capabilities }: { onBack: () => void; capabilities:
     }
   }
 
-  const videoProviders: Array<{ id: ProviderChoice; label: string; ready: boolean }> = [
-    { id: "auto", label: "Auto Cascade (Recommended)", ready: true },
-    {
-      id: "sam3d-body",
-      label: "Meta SAM 3D Body",
-      ready: Boolean(capabilities?.providers["sam3d-body"]),
-    },
-    { id: "avaturn", label: "Avaturn REST", ready: Boolean(capabilities?.providers.avaturn) },
-    {
-      id: "keenface",
-      label: "KeenFace Fallback",
-      ready: Boolean(capabilities?.providers.keenface),
-    },
-    { id: "mock", label: "Local Korean AI / Mock", ready: true },
-  ];
-
   return (
     <div className="animate-rise">
       <BackButton onBack={onBack} />
@@ -379,30 +344,10 @@ function VideoScan({ onBack, capabilities }: { onBack: () => void; capabilities:
         <h1 className="font-display text-3xl font-semibold">Upload your 360° body scan</h1>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
           Stand 2m from the camera in fitted clothing, then turn slowly for a full rotation. Key
-          angles are extracted automatically before 3D reconstruction.
+          angles are extracted automatically to build your 3D twin.
         </p>
 
         <StyleModeSelector value={avatarStyle} onChange={setAvatarStyle} />
-
-        <div className="mt-6">
-          <p className="text-xs text-muted-foreground">3D engine</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {videoProviders.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setProvider(item.id)}
-                className={`rounded-full px-3.5 py-2 text-xs transition-colors ${
-                  provider === item.id
-                    ? "cta text-primary-foreground"
-                    : "glass text-muted-foreground"
-                }`}
-              >
-                {item.label} {!item.ready && "(auto-fallback)"}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <label className="glass mt-6 flex cursor-pointer flex-col items-center justify-center rounded-3xl border border-dashed border-glass-border px-6 py-14 text-center transition-transform hover:-translate-y-0.5">
           <span className="cta mb-4 flex size-12 items-center justify-center rounded-2xl">
@@ -467,15 +412,7 @@ const measureFields = [
   { key: "shoulder_cm", label: "Shoulders (cm)", ph: "45" },
 ] as const;
 
-function DescribeBody({
-  onBack,
-  capabilities,
-  onOpenAvaturn,
-}: {
-  onBack: () => void;
-  capabilities: Capabilities;
-  onOpenAvaturn: () => void;
-}) {
+function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStudio: () => void }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user } = useAuth();
@@ -484,15 +421,15 @@ function DescribeBody({
   const [frontPreview, setFrontPreview] = useState<string | null>(null);
   const [sidePreview, setSidePreview] = useState<string | null>(null);
   const [faceQuality, setFaceQuality] = useState<FaceQualityReport | null>(null);
-  const [provider, setProvider] = useState<ProviderChoice>("auto");
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyleMode>("realistic");
   const [shape, setShape] = useState(shapes[0]);
-  const [tone, setTone] = useState(skinTones[2]);
+  const [tone, setTone] = useState(skinTones[1]);
+  const [toneTouched, setToneTouched] = useState(false);
   const [faceShape, setFaceShape] = useState(faceShapes[0]);
   const [eyeShape, setEyeShape] = useState(eyeShapes[0]);
   const [eyeColor, setEyeColor] = useState(eyeColors[0]);
-  const [hairStyle, setHairStyle] = useState(hairStyles[0]);
-  const [hairColor, setHairColor] = useState(hairColors[0]);
+  const [hairStyle, setHairStyle] = useState(hairStyles[1]);
+  const [hairColor, setHairColor] = useState(hairColors[1]);
   const [facialFeatures, setFacialFeatures] = useState("");
   const [busy, setBusy] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -563,32 +500,36 @@ function DescribeBody({
           facePhotos,
           measurements: numbers,
           bodyShape: shape,
-          skinTone: tone,
+          skinTone: toneTouched ? tone : null,
           skinHex: faceQuality?.skinHex ?? null,
           hairStyle,
           hairColor,
-          provider: provider === "auto" ? undefined : provider,
           avatarStyle,
         },
       });
 
+      const traits = generated.detectedTraits;
+      const finalSkinHex = traits?.skinHex ?? faceQuality?.skinHex ?? null;
+      const finalSkinTone = toneTouched ? tone : (traits?.skinTone ?? tone);
+
       await saveProfile(user.id, {
         avatar_mode: "describe",
         body_shape: shape,
-        skin_tone: tone,
-        face_shape: faceShape,
-        eye_shape: eyeShape,
-        eye_color: eyeColor,
-        hair_style: hairStyle,
-        hair_color: hairColor,
+        skin_tone: finalSkinTone,
+        face_shape: traits?.faceShape ?? faceShape,
+        eye_shape: traits?.eyeShape ?? eyeShape,
+        eye_color: traits?.eyeColor ?? eyeColor,
+        hair_style: traits?.hairStyle ?? hairStyle,
+        hair_color: traits?.hairColor ?? hairColor,
+        gender: traits?.gender ?? undefined,
         facial_features: facialFeatures.trim() || null,
         avatar_face_photo_path: facePath,
-        avatar_glb_path: generated.avatarGlbPath ?? "/models/nivirobe-avatar.glb",
+        avatar_glb_path: generated.avatarGlbPath ?? null,
         avatar_head_glb_path: generated.avatarHeadGlbPath ?? null,
         avatar_provider: generated.provider,
         avatar_status: generated.status,
         avatar_style: generated.avatarStyle,
-        avatar_skin_hex: faceQuality?.skinHex ?? null,
+        avatar_skin_hex: finalSkinHex,
         avatar_job_id: generated.jobId ?? null,
         onboarded: true,
         ...numbers,
@@ -604,53 +545,26 @@ function DescribeBody({
     }
   }
 
-  const faceProviders: Array<{ id: ProviderChoice; label: string; ready: boolean }> = [
-    { id: "auto", label: "Auto (Avaturn → KeenFace → Korean AI)", ready: true },
-    { id: "avaturn", label: "Avaturn REST", ready: Boolean(capabilities?.providers.avaturn) },
-    { id: "keenface", label: "KeenFace 3D Head", ready: Boolean(capabilities?.providers.keenface) },
-    { id: "mock", label: "Korean AI Local / Mock", ready: true },
-  ];
-
   return (
     <div className="animate-rise">
       <BackButton onBack={onBack} />
       <div className="glass mt-6 rounded-4xl p-5 sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="font-display text-3xl font-semibold">Privacy-First Twin</h1>
+          <h1 className="font-display text-3xl font-semibold">Face Photo &amp; Measurements</h1>
           <button
             type="button"
-            onClick={onOpenAvaturn}
+            onClick={onOpenStudio}
             className="cta inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-primary-foreground"
           >
-            <ScanFace className="size-3.5" /> Open Avaturn 3D Studio
+            <ScanFace className="size-3.5" /> Open Live 3D Studio
           </button>
         </div>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
-          Upload a clear face selfie and enter your measurements—or use Avaturn Studio above. If
-          Avaturn REST is unavailable, DigiTwin falls back to KeenFace and Korean AI Reels mode.
+          Upload a clear face selfie and enter your measurements—or open the Live 3D Studio above to
+          customize your twin directly.
         </p>
 
         <StyleModeSelector value={avatarStyle} onChange={setAvatarStyle} />
-
-        <div className="mt-6">
-          <p className="text-xs text-muted-foreground">3D avatar engine</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {faceProviders.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setProvider(item.id)}
-                className={`rounded-full px-3.5 py-2 text-xs transition-colors ${
-                  provider === item.id
-                    ? "cta text-primary-foreground"
-                    : "glass text-muted-foreground"
-                }`}
-              >
-                {item.label} {!item.ready && "(auto-fallback)"}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <div className="mt-7 grid gap-4 sm:grid-cols-2">
           <div className="glass relative rounded-3xl p-4">
@@ -699,8 +613,8 @@ function DescribeBody({
                 {(faceQuality.lowLightWarning || faceQuality.lowResWarning) && (
                   <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
                     <AlertTriangle className="size-3" />
-                    {faceQuality.lowLightWarning ? "Low light" : "Low resolution"} — Korean AI mode
-                    recommended
+                    {faceQuality.lowLightWarning ? "Low light" : "Low resolution"} — Korean Reels
+                    style recommended
                   </span>
                 )}
               </div>
@@ -710,7 +624,7 @@ function DescribeBody({
           <div className="glass relative rounded-3xl p-4">
             <p className="text-xs font-medium">Side profile (optional)</p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Improves Avaturn &amp; KeenFace 3D depth
+              Improves 3D facial depth &amp; profile accuracy
             </p>
             {sidePreview ? (
               <div className="relative mt-3 aspect-square max-h-40 overflow-hidden rounded-2xl bg-secondary">
@@ -778,7 +692,7 @@ function DescribeBody({
         <div className="mt-8 border-t border-border pt-7">
           <h2 className="font-display text-xl font-semibold">Face and hair</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Preserved in both Realistic and Korean AI modes.
+            Preserved in both Realistic and Korean Reels styles.
           </p>
           <ChoiceGroup
             label="Face shape"
@@ -828,7 +742,10 @@ function DescribeBody({
           {skinTones.map((s) => (
             <button
               key={s}
-              onClick={() => setTone(s)}
+              onClick={() => {
+                setTone(s);
+                setToneTouched(true);
+              }}
               className={`rounded-full px-4 py-2 text-sm transition-colors ${
                 tone === s
                   ? "cta text-primary-foreground"

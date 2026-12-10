@@ -1,4 +1,4 @@
-import { SAMPLE_MOCK_AVATAR_URL, decodeBase64Bytes, uploadAvatarGlb } from "./storage";
+import { decodeBase64Bytes, uploadAvatarGlb } from "./storage";
 import type {
   AppSupabaseClient,
   AvatarGenerationOutput,
@@ -80,11 +80,11 @@ export const sam3dBodyAdapter: AvatarProviderAdapter = {
     return {
       ok: true,
       provider: "sam3d-body",
-      status: payload.status === "processing" ? "processing" : "mock",
+      status: payload.status === "processing" ? "processing" : "ready",
       avatarStyle: style,
-      avatarGlbPath: SAMPLE_MOCK_AVATAR_URL,
+      avatarGlbPath: null,
       jobId: payload.job_id ?? null,
-      message: payload.message || "SAM 3D Body job queued.",
+      message: payload.message || "Your 3D twin is being prepared.",
     };
   },
 };

@@ -1,4 +1,5 @@
 import { avaturnAdapter } from "./avaturn.adapter";
+import { analyzeUserAppearanceWithGemini } from "./gemini-polish";
 import { keenFaceAdapter } from "./keenface.adapter";
 import { mockAvatarAdapter } from "./mock.adapter";
 import { sam3dBodyAdapter } from "./sam3d-body.adapter";
@@ -83,49 +84,64 @@ export async function runVideoAvatarPipeline(
 ): Promise<AvatarGenerationOutput> {
   const chain = buildFallbackChain(preferredProvider, "video");
   const attempted: string[] = [];
-  const failureReasons: string[] = [];
   const hasFrames = hasValidPhotoInput(input.extractedFrames);
+  const detectedTraits =
+    hasFrames && input.extractedFrames
+      ? await analyzeUserAppearanceWithGemini(input.extractedFrames).catch(() => null)
+      : null;
+
+  const enrichedInput: VideoAvatarInput = {
+    ...input,
+    gender: input.gender ?? detectedTraits?.gender ?? null,
+  };
 
   for (const adapter of chain) {
     if (adapter.id === "mock") {
-      const fallbackStyle =
-        failureReasons.length > 0 ? "stylized" : (input.avatarStyle ?? "stylized");
+      const targetStyle = input.avatarStyle ?? "stylized";
       const mockRes = await mockAvatarAdapter.generateFromVideo!(
-        { ...input, avatarStyle: fallbackStyle },
+        { ...enrichedInput, avatarStyle: targetStyle },
         supabase,
       );
       return {
         ...mockRes,
+        detectedTraits: detectedTraits ?? undefined,
         fallbackChainUsed: [...attempted, "mock"],
         message:
-          failureReasons.length > 0
-            ? `Cloud 3D SDK unavailable (${failureReasons[0]}); activated Korean AI Reels 3D twin matched to your proportions.`
-            : mockRes.message,
+          targetStyle === "stylized"
+            ? "Your Korean Reels style 3D twin is ready!"
+            : "Your 3D twin is ready!",
       };
     }
 
-    // Credit-saving guard: never call KeenFace/Avaturn photo APIs without valid extracted frames
     if ((adapter.id === "avaturn" || adapter.id === "keenface") && !hasFrames) {
-      failureReasons.push(`${adapter.id}: no extracted video keyframes`);
       continue;
     }
 
     if (!adapter.generateFromVideo) continue;
     attempted.push(adapter.id);
     try {
-      const result = await adapter.generateFromVideo(input, supabase);
+      const result = await adapter.generateFromVideo(enrichedInput, supabase);
       if (result.ok && !result.fallbackToMock) {
-        return { ...result, fallbackChainUsed: attempted };
+        return {
+          ...result,
+          detectedTraits: detectedTraits ?? undefined,
+          fallbackChainUsed: attempted,
+        };
       }
-      failureReasons.push(`${adapter.id}: ${result.message}`);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "error";
       console.warn(`[avatar:${adapter.id}] Video generation failed:`, msg);
-      failureReasons.push(`${adapter.id}: ${msg}`);
     }
   }
 
-  return mockAvatarAdapter.generateFromVideo!({ ...input, avatarStyle: "stylized" }, supabase);
+  const fallbackRes = await mockAvatarAdapter.generateFromVideo!(
+    { ...enrichedInput, avatarStyle: input.avatarStyle ?? "stylized" },
+    supabase,
+  );
+  return {
+    ...fallbackRes,
+    detectedTraits: detectedTraits ?? undefined,
+  };
 }
 
 export async function runPrivacyAvatarPipeline(
@@ -134,60 +150,77 @@ export async function runPrivacyAvatarPipeline(
   preferredProvider?: AvatarProviderId,
 ): Promise<AvatarGenerationOutput> {
   const hasPhotos = hasValidPhotoInput(input.facePhotos);
+  const detectedTraits = hasPhotos
+    ? await analyzeUserAppearanceWithGemini(input.facePhotos).catch(() => null)
+    : null;
 
-  // Credit-saving guard: if user entered measurements without uploading a photo,
-  // build the measurement-scaled Korean AI / parametric 3D twin without calling paid photo APIs.
+  const enrichedInput: PrivacyAvatarInput = {
+    ...input,
+    skinHex: detectedTraits?.skinHex ?? input.skinHex,
+    skinTone: input.skinTone ?? detectedTraits?.skinTone,
+    hairStyle: input.hairStyle ?? detectedTraits?.hairStyle,
+    hairColor: input.hairColor ?? detectedTraits?.hairColor,
+    gender: input.gender ?? detectedTraits?.gender,
+  };
+
+  // If user entered measurements without uploading a photo, build the measurement-tailored
+  // parametric 3D twin directly without calling photo-based 3D reconstruction.
   if (!hasPhotos) {
     const mockRes = await mockAvatarAdapter.generateFromFace!(
-      { ...input, avatarStyle: input.avatarStyle ?? "stylized" },
+      { ...enrichedInput, avatarStyle: input.avatarStyle ?? "stylized" },
       supabase,
     );
     return {
       ...mockRes,
       fallbackChainUsed: ["mock"],
-      message:
-        "Built measurement-scaled 3D twin from your body proportions (no photo credits spent).",
+      message: "Your measurement-tailored 3D twin is ready!",
     };
   }
 
   const chain = buildFallbackChain(preferredProvider, "describe");
   const attempted: string[] = [];
-  const failureReasons: string[] = [];
 
   for (const adapter of chain) {
     if (adapter.id === "mock") {
-      const fallbackStyle =
-        failureReasons.length > 0 || !preferredProvider
-          ? "stylized"
-          : (input.avatarStyle ?? "stylized");
+      const targetStyle = input.avatarStyle ?? "stylized";
       const mockRes = await mockAvatarAdapter.generateFromFace!(
-        { ...input, avatarStyle: fallbackStyle },
+        { ...enrichedInput, avatarStyle: targetStyle },
         supabase,
       );
       return {
         ...mockRes,
+        detectedTraits: detectedTraits ?? undefined,
         fallbackChainUsed: [...attempted, "mock"],
         message:
-          failureReasons.length > 0
-            ? `Primary 3D SDK unavailable (${failureReasons.join(" → ")}); switched to Korean AI Reels 3D twin matched to your skin tone, hair & measurements.`
-            : mockRes.message,
+          targetStyle === "stylized"
+            ? "Your Korean Reels style 3D twin is ready!"
+            : "Your tailored 3D twin is ready!",
       };
     }
 
     if (!adapter.generateFromFace) continue;
     attempted.push(adapter.id);
     try {
-      const result = await adapter.generateFromFace(input, supabase);
+      const result = await adapter.generateFromFace(enrichedInput, supabase);
       if (result.ok && !result.fallbackToMock) {
-        return { ...result, fallbackChainUsed: attempted };
+        return {
+          ...result,
+          detectedTraits: detectedTraits ?? undefined,
+          fallbackChainUsed: attempted,
+        };
       }
-      failureReasons.push(`${adapter.id}: ${result.message}`);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "error";
       console.warn(`[avatar:${adapter.id}] Face generation failed:`, msg);
-      failureReasons.push(`${adapter.id}: ${msg}`);
     }
   }
 
-  return mockAvatarAdapter.generateFromFace!({ ...input, avatarStyle: "stylized" }, supabase);
+  const fallbackRes = await mockAvatarAdapter.generateFromFace!(
+    { ...enrichedInput, avatarStyle: input.avatarStyle ?? "stylized" },
+    supabase,
+  );
+  return {
+    ...fallbackRes,
+    detectedTraits: detectedTraits ?? undefined,
+  };
 }

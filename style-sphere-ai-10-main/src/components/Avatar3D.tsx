@@ -1,10 +1,42 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Pause, Play, Sparkles, Wand2 } from "lucide-react";
 import type { ProfileRow, WardrobeItemRow } from "@/lib/database.types";
 import { getWardrobeImageUrl } from "@/lib/wardrobe.api";
 
 const AvatarScene3D = lazy(() => import("./AvatarScene3D"));
+
+class SceneErrorBoundary extends Component<
+  { children: ReactNode; resetKey: string },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
+          <p>Could not render 3D look right now.</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="glass rounded-full px-3 py-1.5 text-[11px] text-foreground"
+          >
+            Reload 3D view
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export type GarmentSlotSpec = {
   id?: string;
@@ -104,10 +136,15 @@ export function Avatar3D({
   }
 
   const avatarGlbPath = profile?.avatar_glb_path ?? null;
+  const isLegacySample =
+    avatarGlbPath === "/models/nivirobe-avatar.glb" ||
+    (profile?.avatar_provider === "mock" && !avatarGlbPath?.includes("/avatars/")) ||
+    (profile?.avatar_provider === "keenface" && avatarGlbPath === "/models/nivirobe-avatar.glb");
+
   const { data: resolvedAvatarGlb } = useQuery({
     queryKey: ["wardrobe-image", avatarGlbPath],
     queryFn: () => getWardrobeImageUrl(avatarGlbPath),
-    enabled: !!avatarGlbPath && !avatarGlbPath.startsWith("/"),
+    enabled: !!avatarGlbPath && !avatarGlbPath.startsWith("/") && !isLegacySample,
     staleTime: 45 * 60 * 1000,
   });
 
@@ -147,10 +184,11 @@ export function Avatar3D({
     return next;
   }, [slotEntries, signedQueries]);
 
-  const effectiveAvatarUrl =
-    avatarGlbPath && avatarGlbPath.startsWith("/")
+  const effectiveAvatarUrl: string | null = isLegacySample
+    ? null
+    : avatarGlbPath && avatarGlbPath.startsWith("/")
       ? avatarGlbPath
-      : (resolvedAvatarGlb ?? "/models/nivirobe-avatar.glb");
+      : (resolvedAvatarGlb ?? null);
 
   const effectiveHeadUrl =
     avatarHeadPath && avatarHeadPath.startsWith("/") ? avatarHeadPath : (resolvedHeadGlb ?? null);
@@ -183,7 +221,7 @@ export function Avatar3D({
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              <Wand2 className="size-2.5" /> Korean AI
+              <Wand2 className="size-2.5" /> Korean Reels
             </button>
           </div>
 
@@ -222,23 +260,25 @@ export function Avatar3D({
       )}
 
       {mounted ? (
-        <Suspense
-          fallback={
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-              Preparing 3D view
-            </div>
-          }
-        >
-          <AvatarScene3D
-            profile={profile}
-            garments={resolvedGarments}
-            avatarUrl={effectiveAvatarUrl}
-            headUrl={effectiveHeadUrl}
-            cameraPreset={preset}
-            autoRotate={autoRotate}
-            avatarStyle={activeStyle}
-          />
-        </Suspense>
+        <SceneErrorBoundary resetKey={JSON.stringify(resolvedGarments)}>
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                Preparing 3D view
+              </div>
+            }
+          >
+            <AvatarScene3D
+              profile={profile}
+              garments={resolvedGarments}
+              avatarUrl={effectiveAvatarUrl}
+              headUrl={effectiveHeadUrl}
+              cameraPreset={preset}
+              autoRotate={autoRotate}
+              avatarStyle={activeStyle}
+            />
+          </Suspense>
+        </SceneErrorBoundary>
       ) : (
         <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
           Preparing 3D view
@@ -246,9 +286,6 @@ export function Avatar3D({
       )}
       <figcaption className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-border bg-card/85 px-3 py-1.5 text-[10px] text-muted-foreground backdrop-blur-md">
         Drag to rotate · Pinch to zoom
-        {profile?.avatar_provider && profile.avatar_provider !== "mock"
-          ? ` · ${profile.avatar_provider}`
-          : ""}
       </figcaption>
     </figure>
   );

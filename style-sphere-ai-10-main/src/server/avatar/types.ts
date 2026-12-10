@@ -41,6 +41,17 @@ export type PrivacyAvatarInput = {
   avatarStyle?: AvatarStyleMode;
 };
 
+export type DetectedAppearanceTraits = {
+  skinHex?: string | null;
+  skinTone?: string | null;
+  hairStyle?: string | null;
+  hairColor?: string | null;
+  faceShape?: string | null;
+  eyeShape?: string | null;
+  eyeColor?: string | null;
+  gender?: string | null;
+};
+
 export type AvatarGenerationOutput = {
   ok: boolean;
   provider: AvatarProviderId;
@@ -52,6 +63,7 @@ export type AvatarGenerationOutput = {
   message: string;
   fallbackToMock?: boolean;
   fallbackChainUsed?: string[];
+  detectedTraits?: DetectedAppearanceTraits;
 };
 
 export type AppSupabaseClient = SupabaseClient<Database>;

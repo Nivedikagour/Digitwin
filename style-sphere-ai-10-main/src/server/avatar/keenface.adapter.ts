@@ -1,10 +1,4 @@
-import {
-  SAMPLE_MOCK_AVATAR_URL,
-  decodeBase64Bytes,
-  isValidGlbBytes,
-  toBlobPart,
-  uploadAvatarGlb,
-} from "./storage";
+import { decodeBase64Bytes, isValidGlbBytes, toBlobPart, uploadAvatarGlb } from "./storage";
 import type {
   AppSupabaseClient,
   AvatarGenerationOutput,
@@ -30,7 +24,7 @@ function sleep(ms: number) {
 }
 
 async function fetchKeenFaceGlbUrl(headId: string, apiKey: string): Promise<string | null> {
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 14; attempt += 1) {
     const res = await fetch(
       `${KEENFACE_BASE_URL}/heads/${encodeURIComponent(headId)}/model?mesh_format=glb`,
       {
@@ -40,7 +34,7 @@ async function fetchKeenFaceGlbUrl(headId: string, apiKey: string): Promise<stri
 
     if (res.status === 202 || res.status === 425) {
       const retryData = (await res.json().catch(() => ({}))) as KeenFaceHeadResponse;
-      const waitSec = Math.min(8, Math.max(2, retryData.data?.time_sec ?? retryData.time_sec ?? 3));
+      const waitSec = Math.min(6, Math.max(2, retryData.data?.time_sec ?? retryData.time_sec ?? 3));
       await sleep(waitSec * 1000);
       continue;
     }
@@ -128,10 +122,10 @@ async function reconstructKeenFaceHead(
     provider: "keenface",
     status: "ready",
     avatarStyle,
-    avatarGlbPath: SAMPLE_MOCK_AVATAR_URL,
+    avatarGlbPath: null,
     avatarHeadGlbPath: headPath,
     jobId: headId,
-    message: "Generated 3D head via KeenFace and paired with your measurement-scaled body.",
+    message: "Your 3D twin is ready with your reconstructed facial likeness!",
   };
 }
 
@@ -208,10 +202,10 @@ export const keenFaceAdapter: AvatarProviderAdapter = {
       provider: "keenface",
       status: "ready",
       avatarStyle: "realistic",
-      avatarGlbPath: SAMPLE_MOCK_AVATAR_URL,
+      avatarGlbPath: null,
       avatarHeadGlbPath: headPath,
       jobId,
-      message: "KeenFace 3D head ready.",
+      message: "Your 3D twin is ready!",
     };
   },
 };

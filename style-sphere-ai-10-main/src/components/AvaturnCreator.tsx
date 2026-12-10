@@ -4,16 +4,25 @@ import { Loader2, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { createAvaturnSession } from "@/lib/avatar.functions";
 
+function resolveStudioUrl(rawSubdomain?: string): string | null {
+  const cleaned = (rawSubdomain || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  if (!cleaned || cleaned === "demo" || cleaned === "demo.avaturn.dev") return null;
+  return cleaned.includes(".") ? `https://${cleaned}` : `https://${cleaned}.avaturn.dev`;
+}
+
 async function exportResultToGlbFile(result: ExportAvatarResult): Promise<File> {
   const response = await fetch(result.url);
   if (!response.ok) {
-    throw new Error(`Failed to fetch exported Avaturn GLB (${response.status})`);
+    throw new Error(`Failed to fetch exported 3D model (${response.status})`);
   }
   const blob = await response.blob();
   if (blob.size < 1024) {
-    throw new Error("Avaturn exported an empty model");
+    throw new Error("Exported 3D model was empty");
   }
-  return new File([blob], `avaturn-${result.avatarId || Date.now()}.glb`, {
+  return new File([blob], `digitwin-${result.avatarId || Date.now()}.glb`, {
     type: "model/gltf-binary",
   });
 }
@@ -39,13 +48,10 @@ export function AvaturnCreatorModal({
       if (!containerRef.current) return;
       try {
         const session = await createAvaturnSession();
-        const clientSubdomain = (
-          import.meta.env.VITE_AVATURN_SUBDOMAIN as string | undefined
-        )?.trim();
-        const url =
-          !session.authenticated && clientSubdomain && clientSubdomain !== "demo"
-            ? `https://${clientSubdomain}.avaturn.dev`
-            : session.url;
+        const clientDomain = resolveStudioUrl(
+          import.meta.env.VITE_AVATURN_SUBDOMAIN as string | undefined,
+        );
+        const url = !session.authenticated && clientDomain ? clientDomain : session.url;
         if (!active || !containerRef.current) return;
 
         await sdk.init(containerRef.current, {
@@ -66,14 +72,14 @@ export function AvaturnCreatorModal({
               gender: data.gender,
             });
           } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Could not import Avaturn GLB");
+            toast.error(err instanceof Error ? err.message : "Could not import 3D twin");
             setSaving(false);
           }
         });
       } catch (err) {
         if (!active) return;
         setLoading(false);
-        toast.error(err instanceof Error ? err.message : "Could not launch Avaturn Studio");
+        toast.error(err instanceof Error ? err.message : "Could not launch 3D Twin Studio");
       }
     }
 
@@ -99,18 +105,17 @@ export function AvaturnCreatorModal({
             </span>
             <div>
               <h2 className="font-display text-sm font-semibold sm:text-base">
-                Avaturn 3D Twin Studio
+                DigiTwin 3D Studio
               </h2>
               <p className="text-[11px] text-muted-foreground">
-                Scan your face or customize your body, then click Next to import directly into
-                DigiTwin.
+                Scan your face or customize your look, then click Next to import into DigiTwin.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Avaturn Studio"
+            aria-label="Close 3D Studio"
             className="glass flex size-9 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
           >
             <X className="size-4" />
@@ -122,7 +127,7 @@ export function AvaturnCreatorModal({
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/75 backdrop-blur-sm">
               <Loader2 className="size-6 animate-spin text-primary" />
               <p className="text-xs font-medium text-muted-foreground">
-                {saving ? "Saving your 3D GLB twin to DigiTwin…" : "Launching Avaturn 3D Studio…"}
+                {saving ? "Saving your 3D twin to DigiTwin…" : "Launching DigiTwin 3D Studio…"}
               </p>
             </div>
           )}

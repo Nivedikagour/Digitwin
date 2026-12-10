@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ExternalLink, Heart, Trash2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { WardrobeItemRow } from "@/lib/database.types";
@@ -14,22 +15,25 @@ export function ItemCard({
   onDelete?: (item: WardrobeItemRow) => void;
   readOnly?: boolean;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const { data: signedImage } = useQuery({
     queryKey: ["wardrobe-image", item.image_path],
     queryFn: () => getWardrobeImageUrl(item.image_path),
     enabled: !!item.image_path,
     staleTime: 45 * 60 * 1000,
+    retry: 2,
   });
-  const img = item.image_url ?? signedImage;
+  const img = (item.image_url || signedImage) ?? null;
 
   return (
     <article className="group relative rounded-3xl border border-border bg-card p-3 transition-transform duration-500 hover:-translate-y-1">
       <div className="relative aspect-square overflow-hidden rounded-2xl bg-secondary/70">
-        {img ? (
+        {img && !imgFailed ? (
           <img
             src={img}
             alt={item.name}
             loading="lazy"
+            onError={() => setImgFailed(true)}
             className={`absolute inset-0 size-full transition-transform duration-700 group-hover:scale-105 ${
               item.bg_removed || img.toLowerCase().includes(".png")
                 ? "object-contain p-3 drop-shadow-sm"

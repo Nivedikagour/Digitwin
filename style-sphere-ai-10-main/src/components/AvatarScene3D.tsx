@@ -19,8 +19,6 @@ import type {
 } from "./Avatar3D";
 import type { ProfileRow } from "@/lib/database.types";
 
-const DEFAULT_AVATAR_URL = "/models/nivirobe-avatar.glb";
-
 const SKIN_TONE_HEX: Record<string, string> = {
   Fair: "#f3d5c3",
   Light: "#e8c0a6",
@@ -31,13 +29,71 @@ const SKIN_TONE_HEX: Record<string, string> = {
 };
 
 const HAIR_COLOR_HEX: Record<string, string> = {
-  Black: "#1e1b1d",
+  Black: "#1c191b",
   "Dark brown": "#382721",
   Brown: "#5b3e2e",
   Auburn: "#7b3928",
   Blonde: "#cfb07a",
   Grey: "#9c9ea4",
 };
+
+const EYE_COLOR_HEX: Record<string, string> = {
+  Brown: "#4e3424",
+  "Dark brown": "#2b1b14",
+  Hazel: "#6b5a34",
+  Green: "#3c694a",
+  Blue: "#3b6594",
+  Grey: "#6d757d",
+};
+
+/**
+ * Converts CSS oklch(L C H) or any CSS color into a Three.js-safe #rrggbb hex string,
+ * because THREE.Color does not parse oklch(...) and throws/breaks R3F rendering.
+ */
+function toThreeHex(raw: string | null | undefined, fallback = "#d6c8bc"): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed)) return trimmed;
+
+  const match = trimmed.match(/^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?/i);
+  if (match) {
+    const lRaw = match[1];
+    const L = lRaw.endsWith("%") ? parseFloat(lRaw) / 100 : parseFloat(lRaw);
+    const C = parseFloat(match[2]);
+    const H = (parseFloat(match[3]) * Math.PI) / 180;
+    const a = C * Math.cos(H);
+    const b = C * Math.sin(H);
+
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+
+    const l = l_ * l_ * l_;
+    const m = m_ * m_ * m_;
+    const s = s_ * s_ * s_;
+
+    const linR = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    const linG = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    const linB = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+
+    const toSrgb = (v: number) => {
+      const clamped = Math.max(0, Math.min(1, v));
+      const gamma =
+        clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+      return Math.round(gamma * 255)
+        .toString(16)
+        .padStart(2, "0");
+    };
+    return `#${toSrgb(linR)}${toSrgb(linG)}${toSrgb(linB)}`;
+  }
+
+  try {
+    const c = new THREE.Color(trimmed);
+    return `#${c.getHexString()}`;
+  } catch {
+    return fallback;
+  }
+}
 
 const CAMERA_PRESETS: Record<
   CameraPreset,
@@ -66,14 +122,77 @@ function resolveSkinColor(profile?: ProfileRow | null): string {
   if (profile?.skin_tone && profile.skin_tone in SKIN_TONE_HEX) {
     return SKIN_TONE_HEX[profile.skin_tone];
   }
-  return "#d49f7d";
+  return "#e5bca3";
 }
 
-function resolveHairColor(profile?: ProfileRow | null): string | null {
+function resolveHairColor(profile?: ProfileRow | null): string {
   if (profile?.hair_color && profile.hair_color in HAIR_COLOR_HEX) {
     return HAIR_COLOR_HEX[profile.hair_color];
   }
-  return null;
+  return "#2a1e1a";
+}
+
+function resolveEyeColor(profile?: ProfileRow | null): string {
+  if (profile?.eye_color && profile.eye_color in EYE_COLOR_HEX) {
+    return EYE_COLOR_HEX[profile.eye_color];
+  }
+  return "#36241b";
+}
+
+function computeBodyMetrics(profile?: ProfileRow | null) {
+  const heightScale = profile?.height_cm
+    ? Math.min(1.1, Math.max(0.9, profile.height_cm / 170))
+    : 1;
+  const chestRatio = profile?.chest_cm ? profile.chest_cm / 90 : 1;
+  const waistRatio = profile?.waist_cm ? profile.waist_cm / 72 : 1;
+  const hipsRatio = profile?.hips_cm ? profile.hips_cm / 96 : 1;
+  const shoulderRatio = profile?.shoulder_cm ? profile.shoulder_cm / 41 : 1;
+
+  const shape = (profile?.body_shape || "").toLowerCase();
+  const isMale = (profile?.gender || "").toLowerCase().startsWith("m");
+
+  let shoulderBias = isMale ? 1.12 : 0.98;
+  let waistBias = isMale ? 1.08 : 0.9;
+  let hipBias = isMale ? 0.92 : 1.04;
+
+  if (shape.includes("hourglass")) {
+    shoulderBias = 1.0;
+    waistBias = 0.84;
+    hipBias = 1.08;
+  } else if (shape.includes("pear")) {
+    shoulderBias = 0.93;
+    waistBias = 0.9;
+    hipBias = 1.14;
+  } else if (shape.includes("inverted")) {
+    shoulderBias = 1.12;
+    waistBias = 0.94;
+    hipBias = 0.94;
+  } else if (shape.includes("athletic")) {
+    shoulderBias = 1.08;
+    waistBias = 0.95;
+    hipBias = 0.98;
+  } else if (shape.includes("oval")) {
+    shoulderBias = 1.0;
+    waistBias = 1.1;
+    hipBias = 1.04;
+  }
+
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const shoulderScale = clamp(shoulderRatio * shoulderBias, 0.86, 1.2);
+  const chestScale = clamp(chestRatio * (isMale ? 1.05 : 1.0), 0.86, 1.2);
+  const waistScale = clamp(waistRatio * waistBias, 0.78, 1.22);
+  const hipScale = clamp(hipsRatio * hipBias, 0.86, 1.22);
+  const widthScale = clamp((chestScale + shoulderScale + hipScale) / 3, 0.88, 1.16);
+
+  return {
+    heightScale,
+    shoulderScale,
+    chestScale,
+    waistScale,
+    hipScale,
+    widthScale,
+    isMale,
+  };
 }
 
 function useGarmentTexture(url: string | null | undefined): THREE.Texture | null {
@@ -123,77 +242,75 @@ function GarmentDrape({
   slot,
   spec,
   widthScale,
+  waistScale = 1,
+  hipScale = 1,
+  shoulderScale = 1,
 }: {
   slot: keyof ResolvedGarments;
   spec: ResolvedGarmentSlot;
   widthScale: number;
+  waistScale?: number;
+  hipScale?: number;
+  shoulderScale?: number;
 }) {
   const texture = useGarmentTexture(spec.imageUrl);
   const hasTexture = Boolean(texture);
+  const garmentColor = useMemo(() => toThreeHex(spec.color, "#d6c8bc"), [spec.color]);
+  const lowerName = (spec.name || "").toLowerCase();
 
   if (slot === "top" || slot === "outer") {
     const isOuter = slot === "outer";
-    const radius = (isOuter ? 0.31 : 0.275) * widthScale;
-    const height = isOuter ? 0.86 : 0.78;
-    const yPos = isOuter ? 1.67 : 1.69;
+    const isDress = !isOuter && (lowerName.includes("dress") || lowerName.includes("gown"));
+    const topRadius = (isOuter ? 0.248 : 0.222) * shoulderScale;
+    const midRadius = (isOuter ? 0.222 : 0.19) * waistScale;
+    const height = isDress ? 1.15 : isOuter ? 0.72 : 0.64;
+    const yPos = isDress ? 1.52 : isOuter ? 1.76 : 1.78;
 
     return (
-      <group position={[0, yPos, 0.02]}>
-        {hasTexture && texture ? (
+      <group position={[0, yPos, 0.01]}>
+        <mesh castShadow>
+          <cylinderGeometry args={[topRadius, isDress ? 0.33 * hipScale : midRadius, height, 28]} />
+          <meshPhysicalMaterial
+            color={garmentColor}
+            roughness={0.76}
+            clearcoat={0.04}
+            transparent={hasTexture}
+            opacity={hasTexture ? 0.92 : 1}
+          />
+        </mesh>
+        {isOuter && (
           <>
-            <mesh position={[0, 0, 0.015]} castShadow>
-              <cylinderGeometry
-                args={[radius, radius * 0.92, height, 32, 1, true, -Math.PI * 0.44, Math.PI * 0.88]}
-              />
-              <meshPhysicalMaterial
-                map={texture}
-                transparent
-                alphaTest={0.08}
-                roughness={0.78}
-                clearcoat={0.04}
-                side={THREE.DoubleSide}
-                depthWrite={false}
-              />
+            <mesh position={[-0.27 * shoulderScale, 0.06, 0]} rotation={[0, 0, 0.14]} castShadow>
+              <cylinderGeometry args={[0.068, 0.056, 0.56, 16]} />
+              <meshPhysicalMaterial color={garmentColor} roughness={0.76} />
             </mesh>
-            <mesh position={[0, 0, -0.015]} rotation={[0, Math.PI, 0]}>
-              <cylinderGeometry
-                args={[
-                  radius * 0.99,
-                  radius * 0.91,
-                  height,
-                  24,
-                  1,
-                  true,
-                  -Math.PI * 0.42,
-                  Math.PI * 0.84,
-                ]}
-              />
-              <meshPhysicalMaterial
-                color={spec.color}
-                roughness={0.82}
-                transparent
-                opacity={isOuter ? 0.88 : 0.78}
-                side={THREE.DoubleSide}
-                depthWrite={false}
-              />
+            <mesh position={[0.27 * shoulderScale, 0.06, 0]} rotation={[0, 0, -0.14]} castShadow>
+              <cylinderGeometry args={[0.068, 0.056, 0.56, 16]} />
+              <meshPhysicalMaterial color={garmentColor} roughness={0.76} />
             </mesh>
           </>
-        ) : (
-          <mesh
-            scale={[
-              widthScale * (isOuter ? 0.47 : 0.43),
-              isOuter ? 0.56 : 0.52,
-              isOuter ? 0.29 : 0.26,
-            ]}
-            castShadow
-          >
-            <capsuleGeometry args={[0.38, 0.68, 8, 20]} />
+        )}
+        {hasTexture && texture && (
+          <mesh position={[0, 0, 0.025]}>
+            <cylinderGeometry
+              args={[
+                topRadius * 1.04,
+                (isDress ? 0.34 * hipScale : midRadius) * 1.04,
+                height * 0.98,
+                32,
+                1,
+                true,
+                -Math.PI * 0.42,
+                Math.PI * 0.84,
+              ]}
+            />
             <meshPhysicalMaterial
-              color={spec.color}
-              roughness={0.74}
-              clearcoat={0.05}
+              map={texture}
               transparent
-              opacity={0.84}
+              alphaTest={0.12}
+              roughness={0.72}
+              clearcoat={0.05}
+              side={THREE.DoubleSide}
             />
           </mesh>
         )}
@@ -202,52 +319,84 @@ function GarmentDrape({
   }
 
   if (slot === "bottom") {
-    return (
-      <group position={[0, 0.96, 0.02]}>
-        {hasTexture && texture ? (
+    const isSkirt =
+      lowerName.includes("skirt") || lowerName.includes("mini") || lowerName.includes("midi");
+    const isShorts = lowerName.includes("short");
+    const skirtHeight = lowerName.includes("midi") || lowerName.includes("maxi") ? 0.88 : 0.52;
+
+    if (isSkirt) {
+      return (
+        <group position={[0, 1.38 - skirtHeight / 2, 0.01]}>
           <mesh castShadow>
+            <cylinderGeometry args={[0.2 * waistScale, 0.33 * hipScale, skirtHeight, 28]} />
+            <meshPhysicalMaterial color={garmentColor} roughness={0.8} />
+          </mesh>
+          {hasTexture && texture && (
+            <mesh position={[0, 0, 0.02]}>
+              <cylinderGeometry
+                args={[
+                  0.215 * waistScale,
+                  0.345 * hipScale,
+                  skirtHeight,
+                  32,
+                  1,
+                  true,
+                  -Math.PI * 0.42,
+                  Math.PI * 0.84,
+                ]}
+              />
+              <meshPhysicalMaterial
+                map={texture}
+                transparent
+                alphaTest={0.12}
+                roughness={0.75}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          )}
+        </group>
+      );
+    }
+
+    const legHeight = isShorts ? 0.38 : 0.96;
+    const legY = isShorts ? 1.18 : 0.88;
+
+    return (
+      <group position={[0, legY, 0.01]}>
+        <mesh position={[0, legHeight / 2 - 0.06, 0]} castShadow>
+          <cylinderGeometry args={[0.205 * waistScale, 0.225 * hipScale, 0.16, 24]} />
+          <meshPhysicalMaterial color={garmentColor} roughness={0.82} />
+        </mesh>
+        {[-0.105 * hipScale, 0.105 * hipScale].map((x) => (
+          <mesh key={x} position={[x, -0.04, 0]} castShadow>
+            <cylinderGeometry
+              args={[0.098 * hipScale, (isShorts ? 0.092 : 0.072) * widthScale, legHeight, 20]}
+            />
+            <meshPhysicalMaterial color={garmentColor} roughness={0.82} />
+          </mesh>
+        ))}
+        {hasTexture && texture && (
+          <mesh position={[0, 0, 0.022]}>
             <cylinderGeometry
               args={[
-                0.255 * widthScale,
-                0.23 * widthScale,
-                0.92,
+                0.235 * hipScale,
+                (isShorts ? 0.225 : 0.195) * widthScale,
+                legHeight,
                 32,
                 1,
                 true,
-                -Math.PI * 0.45,
-                Math.PI * 0.9,
+                -Math.PI * 0.42,
+                Math.PI * 0.84,
               ]}
             />
             <meshPhysicalMaterial
               map={texture}
               transparent
-              alphaTest={0.08}
-              roughness={0.8}
+              alphaTest={0.12}
+              roughness={0.78}
               side={THREE.DoubleSide}
-              depthWrite={false}
             />
           </mesh>
-        ) : (
-          <group>
-            <mesh position={[-0.12 * widthScale, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.105 * widthScale, 0.085 * widthScale, 0.9, 16]} />
-              <meshPhysicalMaterial
-                color={spec.color}
-                roughness={0.82}
-                transparent
-                opacity={0.86}
-              />
-            </mesh>
-            <mesh position={[0.12 * widthScale, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.105 * widthScale, 0.085 * widthScale, 0.9, 16]} />
-              <meshPhysicalMaterial
-                color={spec.color}
-                roughness={0.82}
-                transparent
-                opacity={0.86}
-              />
-            </mesh>
-          </group>
         )}
       </group>
     );
@@ -255,16 +404,16 @@ function GarmentDrape({
 
   if (slot === "shoes") {
     return (
-      <group position={[0, 0.08, 0.06]}>
-        {[-0.14 * widthScale, 0.14 * widthScale].map((x) => (
+      <group position={[0, 0.055, 0.045]}>
+        {[-0.11 * hipScale, 0.11 * hipScale].map((x) => (
           <mesh key={x} position={[x, 0, 0]} castShadow>
-            <boxGeometry args={[0.13, 0.1, 0.26]} />
+            <capsuleGeometry args={[0.052, 0.14, 8, 16]} />
             <meshPhysicalMaterial
-              color={hasTexture ? "#ffffff" : spec.color}
+              color={hasTexture ? "#ffffff" : garmentColor}
               map={texture ?? null}
               transparent={hasTexture}
               alphaTest={0.08}
-              roughness={0.65}
+              roughness={0.55}
             />
           </mesh>
         ))}
@@ -274,22 +423,21 @@ function GarmentDrape({
 
   if (slot === "accessory") {
     return (
-      <mesh position={[0.28 * widthScale, 1.48, 0.16]} castShadow>
+      <mesh position={[0.28 * shoulderScale, 1.38, 0.14]} castShadow>
         {hasTexture && texture ? (
           <>
-            <planeGeometry args={[0.32, 0.32]} />
+            <planeGeometry args={[0.3, 0.3]} />
             <meshPhysicalMaterial
               map={texture}
               transparent
               alphaTest={0.08}
               side={THREE.DoubleSide}
-              depthWrite={false}
             />
           </>
         ) : (
           <>
-            <torusGeometry args={[0.09, 0.025, 12, 24]} />
-            <meshPhysicalMaterial color={spec.color} roughness={0.35} metalness={0.45} />
+            <torusGeometry args={[0.085, 0.022, 12, 24]} />
+            <meshPhysicalMaterial color={garmentColor} roughness={0.32} metalness={0.45} />
           </>
         )}
       </mesh>
@@ -299,14 +447,22 @@ function GarmentDrape({
   return null;
 }
 
-function KeenFaceHead({ url, widthScale }: { url: string; widthScale: number }) {
+function ReconstructedHead({
+  url,
+  yOffset,
+  widthScale,
+}: {
+  url: string;
+  yOffset: number;
+  widthScale: number;
+}) {
   const { scene } = useGLTF(url);
   const headFit = useMemo(() => {
     const clone = scene.clone(true);
     const box = new THREE.Box3().setFromObject(clone);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const scale = 0.34 / (size.y || 1);
+    const scale = 0.35 / (size.y || 1);
     return {
       clone,
       scale,
@@ -319,13 +475,352 @@ function KeenFaceHead({ url, widthScale }: { url: string; widthScale: number }) 
   }, [scene]);
 
   return (
-    <group position={[0, 2.45, 0.02]} scale={[widthScale, 1, widthScale]}>
+    <group position={[0, yOffset, 0.015]} scale={[widthScale, 1, widthScale]}>
       <primitive object={headFit.clone} scale={headFit.scale} position={headFit.position} />
     </group>
   );
 }
 
-function FashionAvatar({
+function HairSculpt({
+  style,
+  color,
+  isStylized,
+}: {
+  style: string;
+  color: string;
+  isStylized: boolean;
+}) {
+  const lower = style.toLowerCase();
+  if (lower === "bald") return null;
+
+  const matProps = {
+    color,
+    roughness: isStylized ? 0.42 : 0.58,
+    sheen: isStylized ? 0.45 : 0.25,
+    sheenRoughness: 0.45,
+    sheenColor: new THREE.Color("#f5ebff"),
+  };
+
+  if (lower.includes("short")) {
+    return (
+      <group position={[0, 0.04, -0.015]}>
+        <mesh scale={[1.04, 0.96, 1.06]} castShadow>
+          <sphereGeometry args={[0.145, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
+          <meshPhysicalMaterial {...matProps} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (lower.includes("bun")) {
+    return (
+      <group position={[0, 0.03, -0.01]}>
+        <mesh scale={[1.04, 0.96, 1.06]} castShadow>
+          <sphereGeometry args={[0.146, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.64]} />
+          <meshPhysicalMaterial {...matProps} />
+        </mesh>
+        <mesh position={[0, 0.14, -0.09]} castShadow>
+          <sphereGeometry args={[0.072, 20, 20]} />
+          <meshPhysicalMaterial {...matProps} />
+        </mesh>
+      </group>
+    );
+  }
+
+  // Long / Wavy / Straight / Curly / Braids: flowing crown + back + side locks
+  const isCurly = lower.includes("curly") || lower.includes("braid");
+  const isWavy = lower.includes("wavy");
+  const length = lower.includes("braid") ? 0.56 : 0.5;
+  const sideWidth = isCurly ? 0.075 : isWavy ? 0.062 : 0.052;
+
+  return (
+    <group position={[0, 0.03, -0.01]}>
+      {/* Crown */}
+      <mesh scale={[1.06, 0.96, 1.08]} castShadow>
+        <sphereGeometry args={[0.148, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.66]} />
+        <meshPhysicalMaterial {...matProps} />
+      </mesh>
+      {/* Back cascade */}
+      <mesh position={[0, -length * 0.42, -0.085]} scale={[1.1, 1, 0.65]} castShadow>
+        <capsuleGeometry args={[isCurly ? 0.145 : 0.125, length * 0.65, 10, 22]} />
+        <meshPhysicalMaterial {...matProps} />
+      </mesh>
+      {/* Left & right framing locks */}
+      <mesh
+        position={[-0.125, -length * 0.34, 0.015]}
+        rotation={[0.05, 0, 0.08]}
+        scale={[0.85, 1, 0.85]}
+        castShadow
+      >
+        <capsuleGeometry args={[sideWidth, length * 0.58, 8, 16]} />
+        <meshPhysicalMaterial {...matProps} />
+      </mesh>
+      <mesh
+        position={[0.125, -length * 0.34, 0.015]}
+        rotation={[0.05, 0, -0.08]}
+        scale={[0.85, 1, 0.85]}
+        castShadow
+      >
+        <capsuleGeometry args={[sideWidth, length * 0.58, 8, 16]} />
+        <meshPhysicalMaterial {...matProps} />
+      </mesh>
+    </group>
+  );
+}
+
+function ParametricFashionTwin({
+  profile,
+  garments,
+  headUrl,
+  autoRotate,
+  avatarStyle,
+}: {
+  profile?: ProfileRow | null;
+  garments: ResolvedGarments;
+  headUrl?: string | null;
+  autoRotate: boolean;
+  avatarStyle: AvatarVisualStyle;
+}) {
+  const group = useRef<THREE.Group>(null);
+  const isStylized = avatarStyle === "stylized";
+  const metrics = useMemo(() => computeBodyMetrics(profile), [profile]);
+  const skinColor = useMemo(() => new THREE.Color(resolveSkinColor(profile)), [profile]);
+  const hairColor = useMemo(() => resolveHairColor(profile), [profile]);
+  const eyeColor = useMemo(() => resolveEyeColor(profile), [profile]);
+
+  const lipColor = useMemo(() => {
+    return skinColor.clone().lerp(new THREE.Color("#b85d64"), isStylized ? 0.42 : 0.28);
+  }, [skinColor, isStylized]);
+
+  const skinMaterial = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: skinColor,
+        roughness: isStylized ? 0.38 : 0.5,
+        metalness: 0.0,
+        sheen: isStylized ? 0.55 : 0.22,
+        sheenRoughness: 0.48,
+        sheenColor: skinColor.clone().lerp(new THREE.Color("#ffe0d2"), 0.5),
+        clearcoat: isStylized ? 0.08 : 0.02,
+        clearcoatRoughness: 0.42,
+      }),
+    [skinColor, isStylized],
+  );
+
+  useEffect(() => {
+    return () => skinMaterial.dispose();
+  }, [skinMaterial]);
+
+  const faceShapeScale = useMemo<[number, number, number]>(() => {
+    const f = (profile?.face_shape || "").toLowerCase();
+    if (f.includes("round")) return [1.06, 0.96, 1.0];
+    if (f.includes("square")) return [1.05, 0.98, 1.02];
+    if (f.includes("long")) return [0.92, 1.08, 0.98];
+    if (f.includes("heart")) return [1.02, 1.0, 0.96];
+    return [0.96, 1.04, 1.0];
+  }, [profile?.face_shape]);
+
+  useFrame((state, rawDelta) => {
+    if (!group.current) return;
+    const delta = Math.min(rawDelta, 0.05);
+    if (autoRotate) {
+      group.current.rotation.y += delta * 0.14;
+    }
+    // Gentle studio breathing motion
+    const t = state.clock.elapsedTime;
+    group.current.position.y = -1.42 + Math.sin(t * 1.4) * 0.008;
+  });
+
+  const activeSlots = (["bottom", "top", "outer", "shoes", "accessory"] as const).filter((slot) =>
+    Boolean(garments[slot]),
+  );
+
+  const hasTop = Boolean(garments.top || garments.outer);
+  const hasBottom = Boolean(garments.bottom);
+  const baseGarmentColor = isStylized ? "#ede4da" : "#dfd4c8";
+
+  return (
+    <group ref={group} position={[0, -1.42, 0]} scale={[1, metrics.heightScale, 1]}>
+      {/* Head: either reconstructed 3D head GLB or sculpted tailored head + hair */}
+      {headUrl ? (
+        <Suspense fallback={null}>
+          <ReconstructedHead url={headUrl} yOffset={2.36} widthScale={metrics.widthScale} />
+        </Suspense>
+      ) : (
+        <group position={[0, 2.34, 0.01]} scale={faceShapeScale}>
+          {/* Sculpted head */}
+          <mesh scale={[0.92, 1.12, 0.96]} material={skinMaterial} castShadow>
+            <sphereGeometry args={[0.142, 32, 32]} />
+          </mesh>
+          {/* Ears */}
+          <mesh position={[-0.132, -0.01, -0.01]} scale={[0.4, 0.85, 0.6]} material={skinMaterial}>
+            <sphereGeometry args={[0.032, 12, 12]} />
+          </mesh>
+          <mesh position={[0.132, -0.01, -0.01]} scale={[0.4, 0.85, 0.6]} material={skinMaterial}>
+            <sphereGeometry args={[0.032, 12, 12]} />
+          </mesh>
+          {/* Eyes + irises + brows */}
+          {[-0.048, 0.048].map((ex, i) => (
+            <group key={i} position={[ex, 0.022, 0.12]}>
+              <mesh scale={[1.15, 0.72, 0.5]}>
+                <sphereGeometry args={[0.02, 16, 16]} />
+                <meshPhysicalMaterial color="#faf8f6" roughness={0.12} clearcoat={1} />
+              </mesh>
+              <mesh position={[0, 0, 0.009]}>
+                <sphereGeometry args={[0.01, 14, 14]} />
+                <meshPhysicalMaterial color={eyeColor} roughness={0.08} clearcoat={1} />
+              </mesh>
+              <mesh position={[0, 0.03, -0.002]} rotation={[0, 0, ex < 0 ? 0.08 : -0.08]}>
+                <capsuleGeometry args={[0.0045, 0.026, 4, 8]} />
+                <meshStandardMaterial color={hairColor} roughness={0.7} />
+              </mesh>
+            </group>
+          ))}
+          {/* Subtle nose bridge */}
+          <mesh position={[0, -0.012, 0.134]} rotation={[0.12, 0, 0]} material={skinMaterial}>
+            <capsuleGeometry args={[0.012, 0.03, 6, 12]} />
+          </mesh>
+          {/* Natural lips */}
+          <mesh position={[0, -0.068, 0.122]} scale={[1.4, 0.58, 0.7]}>
+            <sphereGeometry args={[0.02, 16, 16]} />
+            <meshPhysicalMaterial color={lipColor} roughness={0.32} clearcoat={0.25} />
+          </mesh>
+          {/* Tailored 3D Hair */}
+          <HairSculpt
+            style={profile?.hair_style || (metrics.isMale ? "Short" : "Wavy")}
+            color={hairColor}
+            isStylized={isStylized}
+          />
+        </group>
+      )}
+
+      {/* Neck */}
+      <mesh position={[0, 2.13, 0]} material={skinMaterial} castShadow>
+        <cylinderGeometry args={[0.058, 0.068, 0.2, 20]} />
+      </mesh>
+
+      {/* Upper torso / shoulders / chest */}
+      <mesh
+        position={[0, 1.84, 0]}
+        scale={[metrics.shoulderScale, 1, metrics.chestScale * 0.78]}
+        material={skinMaterial}
+        castShadow
+      >
+        <cylinderGeometry
+          args={[0.205, 0.155 * (metrics.waistScale / metrics.shoulderScale), 0.44, 28]}
+        />
+      </mesh>
+
+      {/* Waist / mid torso */}
+      <mesh
+        position={[0, 1.54, 0]}
+        scale={[metrics.waistScale, 1, metrics.waistScale * 0.78]}
+        material={skinMaterial}
+        castShadow
+      >
+        <cylinderGeometry
+          args={[0.155, 0.175 * (metrics.hipScale / metrics.waistScale), 0.26, 28]}
+        />
+      </mesh>
+
+      {/* Pelvis / hips */}
+      <mesh
+        position={[0, 1.33, 0]}
+        scale={[metrics.hipScale, 1, metrics.hipScale * 0.8]}
+        material={skinMaterial}
+        castShadow
+      >
+        <cylinderGeometry args={[0.175, 0.185, 0.24, 28]} />
+      </mesh>
+
+      {/* Arms + Hands */}
+      {[-1, 1].map((side) => (
+        <group
+          key={side}
+          position={[side * 0.255 * metrics.shoulderScale, 1.97, 0]}
+          rotation={[0, 0, side * -0.14]}
+        >
+          <mesh position={[0, -0.18, 0]} material={skinMaterial} castShadow>
+            <capsuleGeometry args={[0.044 * metrics.widthScale, 0.28, 8, 16]} />
+          </mesh>
+          <mesh
+            position={[side * 0.025, -0.46, 0.03]}
+            rotation={[-0.12, 0, side * 0.06]}
+            material={skinMaterial}
+            castShadow
+          >
+            <capsuleGeometry args={[0.036 * metrics.widthScale, 0.26, 8, 16]} />
+          </mesh>
+          <mesh position={[side * 0.035, -0.64, 0.05]} material={skinMaterial}>
+            <sphereGeometry args={[0.038, 12, 12]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Legs + Feet */}
+      {[-0.105 * metrics.hipScale, 0.105 * metrics.hipScale].map((x, idx) => (
+        <group key={idx} position={[x, 0, 0]}>
+          <mesh position={[0, 0.96, 0]} material={skinMaterial} castShadow>
+            <capsuleGeometry args={[0.078 * metrics.hipScale, 0.36, 8, 18]} />
+          </mesh>
+          <mesh position={[0, 0.45, 0]} material={skinMaterial} castShadow>
+            <capsuleGeometry args={[0.054 * metrics.widthScale, 0.44, 8, 18]} />
+          </mesh>
+          <mesh position={[0, 0.05, 0.045]} material={skinMaterial} castShadow>
+            <capsuleGeometry args={[0.044, 0.12, 8, 14]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Clean minimalist studio base garments when no wardrobe piece covers that slot */}
+      {!hasTop && (
+        <mesh position={[0, 1.78, 0.004]} castShadow>
+          <cylinderGeometry
+            args={[0.21 * metrics.shoulderScale, 0.168 * metrics.waistScale, 0.56, 28]}
+          />
+          <meshPhysicalMaterial color={baseGarmentColor} roughness={0.82} />
+        </mesh>
+      )}
+      {!hasBottom && (
+        <group position={[0, 1.24, 0.004]}>
+          <mesh position={[0, 0.08, 0]} castShadow>
+            <cylinderGeometry
+              args={[0.175 * metrics.waistScale, 0.198 * metrics.hipScale, 0.22, 24]}
+            />
+            <meshPhysicalMaterial color={baseGarmentColor} roughness={0.82} />
+          </mesh>
+          {[-0.105 * metrics.hipScale, 0.105 * metrics.hipScale].map((x) => (
+            <mesh key={x} position={[x, -0.08, 0]} castShadow>
+              <cylinderGeometry
+                args={[0.088 * metrics.hipScale, 0.082 * metrics.hipScale, 0.22, 18]}
+              />
+              <meshPhysicalMaterial color={baseGarmentColor} roughness={0.82} />
+            </mesh>
+          ))}
+        </group>
+      )}
+
+      {/* Selected wardrobe pieces draped onto the twin */}
+      {activeSlots.map((slot) => {
+        const spec = garments[slot];
+        if (!spec) return null;
+        return (
+          <GarmentDrape
+            key={slot}
+            slot={slot}
+            spec={spec}
+            widthScale={metrics.widthScale}
+            waistScale={metrics.waistScale}
+            hipScale={metrics.hipScale}
+            shoulderScale={metrics.shoulderScale}
+          />
+        );
+      })}
+    </group>
+  );
+}
+
+function ImportedGlbAvatar({
   profile,
   garments,
   avatarUrl,
@@ -347,21 +842,15 @@ function FashionAvatar({
     new Map(),
   );
 
-  const heightScale = profile?.height_cm
-    ? Math.min(1.1, Math.max(0.9, profile.height_cm / 172))
-    : 1;
-  const chestRatio = profile?.chest_cm ? profile.chest_cm / 92 : 1;
-  const shoulderRatio = profile?.shoulder_cm ? profile.shoulder_cm / 44 : 1;
-  const hipsRatio = profile?.hips_cm ? profile.hips_cm / 96 : 1;
-  const widthScale = Math.min(1.15, Math.max(0.88, (chestRatio + shoulderRatio + hipsRatio) / 3));
+  const metrics = useMemo(() => computeBodyMetrics(profile), [profile]);
 
   const fit = useMemo(() => {
     scene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(scene);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const scaleY = (2.85 * heightScale) / (size.y || 1);
-    const scaleXZ = scaleY * widthScale;
+    const scaleY = (2.85 * metrics.heightScale) / (size.y || 1);
+    const scaleXZ = scaleY * metrics.widthScale;
     scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         object.castShadow = true;
@@ -379,9 +868,8 @@ function FashionAvatar({
         number,
       ],
     };
-  }, [scene, heightScale, widthScale]);
+  }, [scene, metrics.heightScale, metrics.widthScale]);
 
-  // Hide stock Mixamo head bone when a KeenFace 3D head GLB is mounted to avoid double-head clipping
   useEffect(() => {
     const headBone =
       scene.getObjectByName("mixamorig:Head") ??
@@ -399,11 +887,9 @@ function FashionAvatar({
     };
   }, [scene, headUrl]);
 
-  // Apply or restore Korean AI Reels look-dev shader preserving user's skin & hair colors
   useEffect(() => {
     const skinColor = new THREE.Color(resolveSkinColor(profile));
-    const hairHex = resolveHairColor(profile);
-    const hairColor = hairHex ? new THREE.Color(hairHex) : null;
+    const hairColor = new THREE.Color(resolveHairColor(profile));
     const createdMaterials: THREE.Material[] = [];
 
     scene.traverse((object) => {
@@ -421,14 +907,6 @@ function FashionAvatar({
         meshName.includes("eye") || meshName.includes("cornea") || meshName.includes("iris");
       const isHair =
         meshName.includes("hair") || meshName.includes("brow") || meshName.includes("lash");
-      const isSkin =
-        meshName.includes("skin") ||
-        meshName.includes("head") ||
-        meshName.includes("face") ||
-        meshName.includes("body") ||
-        meshName.includes("hand") ||
-        meshName.includes("arm");
-
       const baseMat = Array.isArray(orig) ? orig[0] : orig;
       if (!baseMat) return;
 
@@ -447,13 +925,11 @@ function FashionAvatar({
 
       if (isHair) {
         const hairMat = new THREE.MeshPhysicalMaterial({
-          color:
-            hairColor ??
-            (baseMat instanceof THREE.MeshStandardMaterial ? baseMat.color : "#2a201d"),
+          color: hairColor,
           map: baseMat instanceof THREE.MeshStandardMaterial ? baseMat.map : null,
-          roughness: 0.56,
-          sheen: 0.35,
-          sheenRoughness: 0.5,
+          roughness: 0.5,
+          sheen: 0.4,
+          sheenRoughness: 0.48,
           sheenColor: new THREE.Color("#f3e8ff"),
         });
         createdMaterials.push(hairMat);
@@ -461,22 +937,15 @@ function FashionAvatar({
         return;
       }
 
-      // Soft luminous Korean 3D skin/body shading anchored to real skin tone
       const std = baseMat instanceof THREE.MeshStandardMaterial ? baseMat : null;
-      const tintedColor = std?.map
-        ? std.color.clone().lerp(skinColor, 0.32)
-        : isSkin
-          ? skinColor
-          : (std?.color.clone().lerp(skinColor, 0.18) ?? skinColor);
-
       const stylizedMat = new THREE.MeshPhysicalMaterial({
-        color: tintedColor,
+        color: std?.map ? std.color.clone().lerp(skinColor, 0.28) : skinColor,
         map: std?.map ?? null,
         normalMap: std?.normalMap ?? null,
-        roughness: 0.44,
+        roughness: 0.42,
         metalness: 0.0,
         sheen: 0.48,
-        sheenRoughness: 0.52,
+        sheenRoughness: 0.5,
         sheenColor: skinColor.clone().lerp(new THREE.Color("#ffd9c8"), 0.45),
         clearcoat: 0.06,
         clearcoatRoughness: 0.45,
@@ -491,10 +960,10 @@ function FashionAvatar({
   }, [scene, avatarStyle, profile]);
 
   useEffect(() => {
-    const action = actions.SambaDance ?? Object.values(actions)[0];
+    const action = Object.values(actions)[0];
     if (!action) return;
     action.reset().fadeIn(0.4).play();
-    action.timeScale = 0.18;
+    action.timeScale = 0.2;
     return () => {
       action.fadeOut(0.2);
     };
@@ -515,13 +984,23 @@ function FashionAvatar({
       <primitive object={scene} scale={fit.scale} position={fit.position} />
       {headUrl && (
         <Suspense fallback={null}>
-          <KeenFaceHead url={headUrl} widthScale={widthScale} />
+          <ReconstructedHead url={headUrl} yOffset={2.45} widthScale={metrics.widthScale} />
         </Suspense>
       )}
       {activeSlots.map((slot) => {
         const spec = garments[slot];
         if (!spec) return null;
-        return <GarmentDrape key={slot} slot={slot} spec={spec} widthScale={widthScale} />;
+        return (
+          <GarmentDrape
+            key={slot}
+            slot={slot}
+            spec={spec}
+            widthScale={metrics.widthScale}
+            waistScale={metrics.waistScale}
+            hipScale={metrics.hipScale}
+            shoulderScale={metrics.shoulderScale}
+          />
+        );
       })}
     </group>
   );
@@ -551,7 +1030,7 @@ function CameraRig({
 export default function AvatarScene3D({
   profile,
   garments,
-  avatarUrl = DEFAULT_AVATAR_URL,
+  avatarUrl = null,
   headUrl = null,
   cameraPreset = "full",
   autoRotate = true,
@@ -559,7 +1038,7 @@ export default function AvatarScene3D({
 }: {
   profile?: ProfileRow | null;
   garments: ResolvedGarments;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
   headUrl?: string | null;
   cameraPreset?: CameraPreset;
   autoRotate?: boolean;
@@ -570,10 +1049,11 @@ export default function AvatarScene3D({
 
   return (
     <Canvas
+      id="digitwin-3d-canvas"
       shadows
       dpr={[1, 1.5]}
       camera={{ position: CAMERA_PRESETS.full.pos, fov: 34 }}
-      gl={{ antialias: true, alpha: true }}
+      gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true }}
       onCreated={({ gl }) => {
         gl.outputColorSpace = THREE.SRGBColorSpace;
         gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -621,14 +1101,24 @@ export default function AvatarScene3D({
         <meshStandardMaterial color="beige" roughness={0.86} />
       </mesh>
       <Suspense fallback={<Loader />}>
-        <FashionAvatar
-          profile={profile}
-          garments={garments}
-          avatarUrl={avatarUrl}
-          headUrl={headUrl}
-          autoRotate={autoRotate}
-          avatarStyle={avatarStyle}
-        />
+        {avatarUrl ? (
+          <ImportedGlbAvatar
+            profile={profile}
+            garments={garments}
+            avatarUrl={avatarUrl}
+            headUrl={headUrl}
+            autoRotate={autoRotate}
+            avatarStyle={avatarStyle}
+          />
+        ) : (
+          <ParametricFashionTwin
+            profile={profile}
+            garments={garments}
+            headUrl={headUrl}
+            autoRotate={autoRotate}
+            avatarStyle={avatarStyle}
+          />
+        )}
       </Suspense>
       <CameraRig preset={cameraPreset} controlsRef={controlsRef} />
       <OrbitControls
@@ -644,5 +1134,3 @@ export default function AvatarScene3D({
     </Canvas>
   );
 }
-
-useGLTF.preload(DEFAULT_AVATAR_URL);

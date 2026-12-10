@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
   Upload,
@@ -18,7 +19,7 @@ import { ItemCard } from "@/components/ItemCard";
 import { categories, itemCategories, seasons, swatches } from "@/data/wardrobe";
 import { useItems, useWardrobeMutations } from "@/hooks/useWardrobe";
 import { useAuth } from "@/hooks/useAuth";
-import { uploadToWardrobe } from "@/lib/wardrobe.api";
+import { getWardrobeImageUrl, uploadToWardrobe } from "@/lib/wardrobe.api";
 import { useClosetShares } from "@/hooks/useWardrobe";
 import {
   processGarmentCutout,
@@ -161,6 +162,7 @@ function AddItemSheet({
   onClose: () => void;
 }) {
   const { user } = useAuth();
+  const qc = useQueryClient();
   const { addItem } = useWardrobeMutations();
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
@@ -247,6 +249,12 @@ function AddItemSheet({
       const image_path = uploadTarget
         ? await uploadToWardrobe(user.id, uploadTarget, "items")
         : null;
+      if (image_path) {
+        const signed = await getWardrobeImageUrl(image_path).catch(() => null);
+        if (signed) {
+          qc.setQueryData(["wardrobe-image", image_path], signed);
+        }
+      }
       const bg_removed = Boolean(!useOriginal && cutout?.bgRemoved && image_path);
       await addItem.mutateAsync({
         name: name.trim(),
@@ -429,7 +437,7 @@ function AddItemSheet({
                         ? "Clean transparent PNG ready"
                         : useOriginal
                           ? "Using original photo"
-                          : "Original photo kept (fallback)"}
+                          : "Original photo kept"}
                     </span>
                     {cutout.bgRemoved && (
                       <button

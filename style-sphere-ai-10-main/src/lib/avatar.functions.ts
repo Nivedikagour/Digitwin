@@ -7,6 +7,10 @@ import {
   runVideoAvatarPipeline,
 } from "@/server/avatar";
 import { createAvaturnSessionUrl } from "@/server/avatar/avaturn.adapter";
+import {
+  polishAvatarWithGeminiImage,
+  type PolishAvatarResult,
+} from "@/server/avatar/gemini-polish";
 import type { AvatarGenerationOutput } from "@/server/avatar/types";
 
 const providerSchema = z.enum(["mock", "keenface", "avaturn", "sam3d-body"]).optional();
@@ -104,4 +108,51 @@ export const generatePrivacyAvatar = createServerFn({ method: "POST" })
       context.supabase,
       data.provider,
     );
+  });
+
+const polishAvatarInputSchema = z.object({
+  snapshotBase64: z.string().max(8_000_000).nullable().optional(),
+  style: styleSchema.default("stylized"),
+  outfitDescriptions: z.array(z.string().max(120)).max(10).default([]),
+});
+
+export const polishAvatarWithGemini = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => polishAvatarInputSchema.parse(input))
+  .handler(async ({ data, context }): Promise<PolishAvatarResult> => {
+    const { data: profile } = await context.supabase
+      .from("profiles")
+      .select(
+        "avatar_face_photo_path, avatar_skin_hex, skin_tone, hair_style, hair_color, body_shape, gender",
+      )
+      .eq("id", context.userId)
+      .maybeSingle();
+
+    let facePhotoBase64: string | null = null;
+    let facePhotoMimeType: string | null = null;
+
+    if (profile?.avatar_face_photo_path) {
+      const { data: downloaded } = await context.supabase.storage
+        .from("wardrobe")
+        .download(profile.avatar_face_photo_path);
+      if (downloaded) {
+        const buf = Buffer.from(await downloaded.arrayBuffer());
+        facePhotoBase64 = buf.toString("base64");
+        facePhotoMimeType = downloaded.type || "image/jpeg";
+      }
+    }
+
+    return polishAvatarWithGeminiImage({
+      snapshotBase64: data.snapshotBase64,
+      facePhotoBase64,
+      facePhotoMimeType,
+      style: data.style,
+      skinTone: profile?.skin_tone,
+      skinHex: profile?.avatar_skin_hex,
+      hairStyle: profile?.hair_style,
+      hairColor: profile?.hair_color,
+      bodyShape: profile?.body_shape,
+      gender: profile?.gender,
+      outfitDescriptions: data.outfitDescriptions,
+    });
   });

@@ -1,13 +1,25 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Heart, ArrowUpRight, Loader2, Save, RotateCcw, Plus, Sparkles } from "lucide-react";
+import {
+  Heart,
+  ArrowUpRight,
+  Loader2,
+  Save,
+  RotateCcw,
+  Plus,
+  Sparkles,
+  Wand2,
+  Download,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Avatar3D, garmentsFrom, slotFor, type AvatarVisualStyle } from "@/components/Avatar3D";
 import { useItems, useProfile, useWardrobeMutations } from "@/hooks/useWardrobe";
 import { useAuth } from "@/hooks/useAuth";
 import { useLiveWeather } from "@/hooks/useLiveWeather";
+import { polishAvatarWithGemini } from "@/lib/avatar.functions";
 import { getWardrobeImageUrl, saveProfile } from "@/lib/wardrobe.api";
 import type { WardrobeItemRow } from "@/lib/database.types";
 
@@ -33,6 +45,54 @@ export const Route = createFileRoute("/_authenticated/try-on")({
 
 const moods = ["Effortless", "Bold", "Comfort", "Sharp"];
 
+async function renderStudioGradedSnapshot(snapshotBase64: string): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Could not decode 3D snapshot"));
+    el.src = snapshotBase64;
+  });
+  const w = Math.max(720, img.naturalWidth || 720);
+  const h = Math.max(900, img.naturalHeight || 900);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return snapshotBase64;
+
+  // Warm Korean editorial studio gradient backdrop
+  const bg = ctx.createRadialGradient(w * 0.5, h * 0.35, w * 0.08, w * 0.5, h * 0.5, w * 0.78);
+  bg.addColorStop(0, "#fbf7f2");
+  bg.addColorStop(0.6, "#efe5d9");
+  bg.addColorStop(1, "#dfd1c2");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft studio arch glow
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 250, 244, 0.75)";
+  ctx.lineWidth = 6;
+  const archW = w * 0.62;
+  const archH = h * 0.84;
+  const archX = (w - archW) / 2;
+  const archY = h * 0.08;
+  ctx.beginPath();
+  ctx.roundRect(archX, archY, archW, archH, archW / 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Draw 3D twin snapshot with subtle warm studio contrast/brightness polish
+  const scale = Math.min(w / (img.naturalWidth || w), h / (img.naturalHeight || h));
+  const dw = (img.naturalWidth || w) * scale;
+  const dh = (img.naturalHeight || h) * scale;
+  ctx.save();
+  ctx.filter = "contrast(1.06) saturate(1.08) brightness(1.03)";
+  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  ctx.restore();
+
+  return canvas.toDataURL("image/png");
+}
+
 function TryOn() {
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -43,6 +103,11 @@ function TryOn() {
   const [selected, setSelected] = useState<string[]>([]);
   const [mood, setMood] = useState(moods[0]);
   const [title, setTitle] = useState("");
+  const [polishing, setPolishing] = useState(false);
+  const [polishedRender, setPolishedRender] = useState<{
+    imageDataUrl: string;
+    caption: string;
+  } | null>(null);
 
   async function handleStyleChange(nextStyle: AvatarVisualStyle) {
     if (!user) return;
@@ -51,6 +116,40 @@ function TryOn() {
       await qc.invalidateQueries({ queryKey: ["profile", user.id] });
     } catch {
       // Style still updates visually via local Avatar3D state
+    }
+  }
+
+  async function handleReelsPolish() {
+    if (polishing) return;
+    setPolishing(true);
+    try {
+      const canvas = document.getElementById("digitwin-3d-canvas") as HTMLCanvasElement | null;
+      const snapshotBase64 = canvas ? canvas.toDataURL("image/png") : null;
+      const outfitDescriptions = chosen.map((c) =>
+        [c.color, c.fabric, c.name, c.category].filter(Boolean).join(" "),
+      );
+      const res = await polishAvatarWithGemini({
+        data: {
+          snapshotBase64,
+          style: profile?.avatar_style === "realistic" ? "realistic" : "stylized",
+          outfitDescriptions,
+        },
+      });
+      const finalImageUrl =
+        res.imageDataUrl ??
+        (snapshotBase64 ? await renderStudioGradedSnapshot(snapshotBase64) : null);
+      if (!finalImageUrl) {
+        throw new Error("Could not capture 3D stage image");
+      }
+      setPolishedRender({
+        imageDataUrl: finalImageUrl,
+        caption: res.caption,
+      });
+      toast.success("Polished your 3D Reels look!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not polish look right now");
+    } finally {
+      setPolishing(false);
     }
   }
 
@@ -161,6 +260,15 @@ function TryOn() {
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-background/40 to-transparent" />
 
         <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleReelsPolish()}
+            disabled={polishing}
+            className="cta inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[11px] font-semibold text-primary-foreground shadow-sm disabled:opacity-60"
+          >
+            {polishing ? <Loader2 className="size-3 animate-spin" /> : <Wand2 className="size-3" />}
+            {polishing ? "Polishing…" : "Reels Polish"}
+          </button>
           <Link
             to="/avatar-setup"
             className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-2 text-[11px] font-medium text-muted-foreground backdrop-blur-md transition-colors hover:text-foreground"
@@ -204,8 +312,8 @@ function TryOn() {
         {!setupDone && (
           <div className="border-t border-border bg-card/70 px-5 py-4 text-sm">
             <p className="text-muted-foreground">
-              Previewing with the sample 3D twin. Build your own from a 360° video or Privacy-First
-              face + measurements.
+              Customize your 3D twin from the Live 3D Studio, a 360° video, or your face photo and
+              measurements.
             </p>
             <Link
               to="/avatar-setup"
@@ -216,6 +324,55 @@ function TryOn() {
           </div>
         )}
       </div>
+
+      {polishedRender && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-sm">
+          <div className="glass relative w-full max-w-md overflow-hidden rounded-4xl p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="cta flex size-8 items-center justify-center rounded-xl">
+                  <Wand2 className="size-4 text-primary-foreground" />
+                </span>
+                <div>
+                  <h3 className="font-display text-sm font-semibold">Korean Reels 3D Polish</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Studio-lit look matching your twin &amp; outfit
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPolishedRender(null)}
+                aria-label="Close polished render"
+                className="glass flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-3xl border border-border bg-secondary">
+              <img
+                src={polishedRender.imageDataUrl}
+                alt={polishedRender.caption}
+                className="max-h-[60vh] w-full object-contain"
+              />
+            </div>
+            {polishedRender.caption && (
+              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                {polishedRender.caption}
+              </p>
+            )}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <a
+                href={polishedRender.imageDataUrl}
+                download="digitwin-reels-look.png"
+                className="cta inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold text-primary-foreground"
+              >
+                <Download className="size-3.5" /> Download look
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* piece picker */}
       <div className="mt-5">
@@ -261,13 +418,15 @@ function TryOnPieceTile({
   onSelect: () => void;
   onToggleFavorite: () => void;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const { data: signedImage } = useQuery({
     queryKey: ["wardrobe-image", item.image_path],
     queryFn: () => getWardrobeImageUrl(item.image_path),
     enabled: !!item.image_path,
     staleTime: 45 * 60 * 1000,
+    retry: 2,
   });
-  const img = item.image_url ?? signedImage;
+  const img = (item.image_url || signedImage) ?? null;
 
   return (
     <div
@@ -279,11 +438,12 @@ function TryOnPieceTile({
     >
       <button onClick={onSelect} className="block w-full text-left">
         <span className="relative flex aspect-square items-center justify-center overflow-hidden rounded-xl bg-secondary/70">
-          {img ? (
+          {img && !imgFailed ? (
             <img
               src={img}
               alt={item.name}
               loading="lazy"
+              onError={() => setImgFailed(true)}
               className={`size-full ${item.bg_removed || img.toLowerCase().includes(".png") ? "object-contain p-2" : "object-cover"}`}
             />
           ) : (

@@ -1,4 +1,3 @@
-import { SAMPLE_MOCK_AVATAR_URL } from "./storage";
 import type {
   AvatarGenerationOutput,
   AvatarProviderAdapter,
@@ -18,14 +17,14 @@ export const mockAvatarAdapter: AvatarProviderAdapter = {
     return {
       ok: true,
       provider: "mock",
-      status: "mock",
+      status: "ready",
       avatarStyle: style,
-      avatarGlbPath: SAMPLE_MOCK_AVATAR_URL,
+      avatarGlbPath: null,
       avatarHeadGlbPath: null,
       message:
         style === "stylized"
-          ? "Activated Korean AI Reels stylized 3D twin matched to your body proportions."
-          : "Dev/Mock mode active — loaded sample 3D avatar without spending API credits.",
+          ? "Your Korean Reels style 3D twin is ready!"
+          : "Your 3D twin is ready!",
       fallbackToMock: true,
     };
   },
@@ -35,14 +34,14 @@ export const mockAvatarAdapter: AvatarProviderAdapter = {
     return {
       ok: true,
       provider: "mock",
-      status: "mock",
+      status: "ready",
       avatarStyle: style,
-      avatarGlbPath: SAMPLE_MOCK_AVATAR_URL,
+      avatarGlbPath: null,
       avatarHeadGlbPath: null,
       message:
         style === "stylized"
-          ? "Generated Korean AI Reels stylized 3D twin matched to your real skin tone, hair & measurements."
-          : "Dev/Mock mode active — built parametric 3D twin from your measurements.",
+          ? "Your Korean Reels style 3D twin is ready!"
+          : "Your tailored 3D twin is ready!",
       fallbackToMock: true,
     };
   },

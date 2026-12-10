@@ -55,20 +55,27 @@ async function createAvaturnUser(apiKey: string, externalId: string): Promise<st
   return userId;
 }
 
+function resolveAvaturnDomainUrl(rawSubdomain?: string | null): string {
+  const cleaned = (rawSubdomain || "demo")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  if (!cleaned) return "https://demo.avaturn.dev";
+  if (cleaned.includes(".")) return `https://${cleaned}`;
+  return `https://${cleaned}.avaturn.dev`;
+}
+
 /**
- * Creates an authenticated Avaturn Web SDK session URL when AVATURN_API_KEY is configured,
- * otherwise falls back to the configured Avaturn subdomain (default: demo.avaturn.dev).
+ * Creates an authenticated 3D Studio session URL when AVATURN_API_KEY is configured,
+ * otherwise falls back to the configured subdomain (handling both "digirobe" and "digirobe.avaturn.dev").
  */
 export async function createAvaturnSessionUrl(externalUserId: string): Promise<{
   url: string;
   authenticated: boolean;
 }> {
-  const subdomain = (
-    process.env["AVATURN_SUBDOMAIN"] ||
-    process.env["VITE_AVATURN_SUBDOMAIN"] ||
-    "demo"
-  ).trim();
-  const fallbackUrl = `https://${subdomain}.avaturn.dev`;
+  const rawSubdomain =
+    process.env["AVATURN_SUBDOMAIN"] || process.env["VITE_AVATURN_SUBDOMAIN"] || "demo";
+  const fallbackUrl = resolveAvaturnDomainUrl(rawSubdomain);
   const apiKey = getApiKey();
 
   if (!apiKey) {
@@ -257,7 +264,7 @@ async function runAvaturnHeadlessPipeline(
     avatarStyle,
     avatarGlbPath: glbPath,
     jobId: avatarId,
-    message: "Generated full-body 3D GLB avatar with Avaturn SDK.",
+    message: "Your 3D twin is ready!",
   };
 }
 
