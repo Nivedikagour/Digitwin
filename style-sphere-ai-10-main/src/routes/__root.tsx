@@ -9,6 +9,8 @@ import {
   type ErrorComponentProps,
   type ErrorRouteComponent,
 } from "@tanstack/react-router";
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
@@ -76,35 +78,70 @@ const ErrorComponent: ErrorRouteComponent = ({ error, reset }: ErrorComponentPro
   );
 };
 
+const getRequestOrigin = createServerFn({ method: "GET" }).handler(() => {
+  const req = getRequest();
+  if (req) {
+    const forwardedHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
+    const forwardedProto = req.headers.get("x-forwarded-proto") || "https";
+    if (forwardedHost) {
+      return `${forwardedProto}://${forwardedHost}`;
+    }
+    try {
+      return new URL(req.url).origin;
+    } catch {
+      // fall through
+    }
+  }
+  const vercelHost = process.env["VERCEL_PROJECT_PRODUCTION_URL"] || process.env["VERCEL_URL"];
+  return vercelHost ? `https://${vercelHost}` : "";
+});
+
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  head: () => ({
-    meta: [
-      { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "DigiTwin — AI Digital Wardrobe" },
-      {
-        name: "description",
-        content: "Digitize your closet, build a 3D avatar and get AI outfit recommendations.",
-      },
-      { property: "og:title", content: "DigiTwin — AI Digital Wardrobe" },
-      {
-        property: "og:description",
-        content: "Digitize your closet, build a 3D avatar and get AI outfit recommendations.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-    links: [
-      { rel: "stylesheet", href: appCss },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Space+Grotesk:wght@400;500;600;700&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&display=swap",
-      },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
-    ],
-  }),
+  staleTime: Infinity,
+  loader: () => getRequestOrigin(),
+  head: ({ loaderData }) => {
+    const origin = loaderData || "";
+    const ogImage = `${origin}/og-image.png`;
+    return {
+      meta: [
+        { charSet: "utf-8" },
+        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { title: "DigiTwin — AI Digital Wardrobe" },
+        {
+          name: "description",
+          content: "Digitize your closet, build a 3D avatar and get AI outfit recommendations.",
+        },
+        { property: "og:title", content: "DigiTwin — AI Digital Wardrobe" },
+        {
+          property: "og:description",
+          content: "Digitize your closet, build a 3D avatar and get AI outfit recommendations.",
+        },
+        { property: "og:type", content: "website" },
+        { property: "og:image", content: ogImage },
+        { property: "og:image:type", content: "image/png" },
+        { property: "og:image:width", content: "1200" },
+        { property: "og:image:height", content: "630" },
+        {
+          property: "og:image:alt",
+          content: "DigiTwin — AI Digital Wardrobe & 3D Virtual Try-On",
+        },
+        { name: "twitter:card", content: "summary_large_image" },
+        { name: "twitter:image", content: ogImage },
+      ],
+      links: [
+        { rel: "stylesheet", href: appCss },
+        { rel: "preconnect", href: "https://fonts.googleapis.com" },
+        { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+        {
+          rel: "stylesheet",
+          href: "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Space+Grotesk:wght@400;500;600;700&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&display=swap",
+        },
+        { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+        { rel: "icon", href: "/favicon.ico", sizes: "any" },
+        { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      ],
+    };
+  },
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,

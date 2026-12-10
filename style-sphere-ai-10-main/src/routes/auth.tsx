@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sparkles, Mail, Loader2, ArrowLeft, RefreshCw, Eye, EyeOff } from "lucide-react";
+import type { EmailOtpType } from "@supabase/supabase-js";
 import { toast } from "sonner";
 import { Aurora } from "@/components/Aurora";
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -54,8 +55,96 @@ function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [sent, setSent] = useState<"verify" | "reset" | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  const handledCallbackRef = useRef(false);
+
+  // Handle incoming email confirmation / OAuth / error callbacks on /auth
+  useEffect(() => {
+    if (handledCallbackRef.current || typeof window === "undefined" || !isSupabaseConfigured)
+      return;
+
+    const url = new URL(window.location.href);
+    const searchParams = url.searchParams;
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+
+    const errorDesc =
+      searchParams.get("error_description") ||
+      hashParams.get("error_description") ||
+      searchParams.get("error") ||
+      hashParams.get("error");
+    const tokenHash = searchParams.get("token_hash");
+    const otpType = searchParams.get("type") as EmailOtpType | null;
+    const code = searchParams.get("code");
+    const accessToken = hashParams.get("access_token");
+    const refreshToken = hashParams.get("refresh_token");
+
+    if (!errorDesc && !tokenHash && !code && !accessToken) return;
+    handledCallbackRef.current = true;
+
+    const cleanUrl = () => {
+      const clean = new URL(window.location.href);
+      for (const key of [
+        "code",
+        "token_hash",
+        "type",
+        "error",
+        "error_code",
+        "error_description",
+      ]) {
+        clean.searchParams.delete(key);
+      }
+      clean.hash = "";
+      window.history.replaceState({}, "", clean.pathname + clean.search);
+    };
+
+    if (errorDesc) {
+      toast.error(errorDesc.replace(/\+/g, " "));
+      cleanUrl();
+      return;
+    }
+
+    setVerifying(true);
+    void (async () => {
+      try {
+        if (tokenHash && otpType) {
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: tokenHash,
+            type: otpType,
+          });
+          if (error) throw error;
+          toast.success("Email confirmed! Signing you in...");
+        } else if (code) {
+          const { data: existing } = await supabase.auth.getSession();
+          if (!existing.session) {
+            const { error } = await supabase.auth.exchangeCodeForSession(code);
+            if (error) throw error;
+          }
+          toast.success("Email confirmed! Signing you in...");
+        } else if (accessToken && refreshToken) {
+          const { data: existing } = await supabase.auth.getSession();
+          if (!existing.session) {
+            const { error } = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+            if (error) throw error;
+          }
+          toast.success("Email confirmed! Signing you in...");
+        }
+      } catch (err) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Verification link is invalid or has expired. Please request a new one.",
+        );
+      } finally {
+        cleanUrl();
+        setVerifying(false);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (!loading && session) {
@@ -64,11 +153,13 @@ function AuthPage() {
         .select("preferences_completed")
         .eq("id", session.user.id)
         .maybeSingle()
-        .then(({ data }) =>
-          navigate({
-            to: data?.preferences_completed ? "/dashboard" : "/preferences",
-            replace: true,
-          }),
+        .then(
+          ({ data }) =>
+            navigate({
+              to: data?.preferences_completed ? "/dashboard" : "/preferences",
+              replace: true,
+            }),
+          () => navigate({ to: "/preferences", replace: true }),
         );
     }
   }, [loading, session, navigate]);
@@ -98,6 +189,11 @@ function AuthPage() {
           },
         });
         if (error) throw error;
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          toast.info("An account with this email already exists. Please sign in.");
+          setMode("login");
+          return;
+        }
         if (!data.session) {
           setSent("verify");
           setCooldown(45);
@@ -106,7 +202,15 @@ function AuthPage() {
         }
       } else if (mode === "login") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        if (error) {
+          const msg = error.message.toLowerCase();
+          if (error.code === "email_not_confirmed" || msg.includes("email not confirmed")) {
+            toast.info("Please confirm your email first — you can resend the link below.");
+            setSent("verify");
+            return;
+          }
+          throw error;
+        }
         toast.success("Welcome back");
         navigate({ to: "/dashboard" });
       } else {
@@ -148,6 +252,20 @@ function AuthPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (verifying) {
+    return (
+      <Shell>
+        <div className="flex flex-col items-center py-6 text-center">
+          <Loader2 className="mb-4 size-7 animate-spin text-primary" />
+          <h1 className="font-display text-xl font-semibold">Confirming your email…</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Hold on a moment while we verify your account.
+          </p>
+        </div>
+      </Shell>
+    );
   }
 
   if (sent) {
