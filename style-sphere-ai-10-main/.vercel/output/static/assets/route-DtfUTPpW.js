@@ -1,1 +1,0 @@
-import{k as e,w as t}from"./index-CQPVByFh.js";var n=e(),r=()=>(0,n.jsx)(t,{});export{r as component};
