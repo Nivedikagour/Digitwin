@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1791656673824,
+      "tag": "0000_personalization_wardrobe_shares_and_backups",
+      "breakpoints": true
+    }
+  ]
+}
