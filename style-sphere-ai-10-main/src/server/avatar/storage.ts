@@ -1,7 +1,5 @@
 import type { AppSupabaseClient } from "./types";
 
-export const SAMPLE_MOCK_AVATAR_URL = "/models/nivirobe-avatar.glb";
-
 export function isValidGlbBytes(bytes: Uint8Array): boolean {
   if (bytes.byteLength < 64) return false;
   // Standard glTF binary magic header: "glTF" (0x67, 0x6C, 0x54, 0x46)

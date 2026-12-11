@@ -209,14 +209,23 @@ function AddItemSheet({
     }
   }
 
-  async function handleRemoteImageCutout() {
-    if (!validHttpUrl(remoteImageUrl)) {
-      toast.error("Enter a valid image URL starting with https:// or http://");
+  async function handleRemoteImageCutout(silent = false) {
+    const hasImgUrl = validHttpUrl(remoteImageUrl);
+    const hasSourceUrl = validHttpUrl(sourceUrl);
+    if (!hasImgUrl && !hasSourceUrl) {
+      if (!silent) toast.error("Enter a valid product link or image URL first");
       return;
     }
     setRemovingBg(true);
-    const result = await processRemoteGarmentCutout(remoteImageUrl.trim());
+    const result = await processRemoteGarmentCutout(
+      hasImgUrl ? remoteImageUrl.trim() : undefined,
+      hasSourceUrl ? sourceUrl.trim() : undefined,
+      true,
+    );
     setRemovingBg(false);
+    if (result.resolvedImageUrl && !hasImgUrl) {
+      setRemoteImageUrl(result.resolvedImageUrl);
+    }
     if (result.processedFile && result.previewUrl) {
       setFile(result.processedFile);
       setRemotePreviewUrl(result.previewUrl);
@@ -225,13 +234,15 @@ function AddItemSheet({
         originalFile: result.processedFile,
         previewUrl: result.previewUrl,
         originalPreviewUrl: result.previewUrl,
-        bgRemoved: true,
-        fallback: false,
+        bgRemoved: result.bgRemoved,
+        fallback: result.fallback,
         provider: "api4ai",
       });
-      toast.success("Product image cutout ready");
-    } else {
-      toast.info("Could not strip remote image — saving link as-is");
+      if (!silent) {
+        toast.success(result.bgRemoved ? "Product cutout ready" : "Product image fetched");
+      }
+    } else if (!silent) {
+      toast.info(result.reason || "Could not auto-fetch image — you can upload a screenshot below");
     }
   }
 
@@ -243,9 +254,30 @@ function AddItemSheet({
     }
     setBusy(true);
     try {
-      const uploadTarget = useOriginal
+      let uploadTarget = useOriginal
         ? (cutout?.originalFile ?? file)
         : (cutout?.processedFile ?? file);
+      let resolvedRemoteUrl = validHttpUrl(remoteImageUrl) ? remoteImageUrl.trim() : null;
+      let resolvedBgRemoved = Boolean(!useOriginal && cutout?.bgRemoved);
+
+      // For online finds, auto-fetch the product/image URL on save if no image file is attached yet
+      if (
+        (method === "web" || method === "online_store") &&
+        !uploadTarget &&
+        (resolvedRemoteUrl || validHttpUrl(sourceUrl))
+      ) {
+        const fetched = await processRemoteGarmentCutout(
+          resolvedRemoteUrl ?? undefined,
+          validHttpUrl(sourceUrl) ? sourceUrl.trim() : undefined,
+          true,
+        );
+        if (fetched.resolvedImageUrl) resolvedRemoteUrl = fetched.resolvedImageUrl;
+        if (fetched.processedFile) {
+          uploadTarget = fetched.processedFile;
+          resolvedBgRemoved = fetched.bgRemoved;
+        }
+      }
+
       const image_path = uploadTarget
         ? await uploadToWardrobe(user.id, uploadTarget, "items")
         : null;
@@ -255,7 +287,7 @@ function AddItemSheet({
           qc.setQueryData(["wardrobe-image", image_path], signed);
         }
       }
-      const bg_removed = Boolean(!useOriginal && cutout?.bgRemoved && image_path);
+      const bg_removed = Boolean(resolvedBgRemoved && image_path);
       await addItem.mutateAsync({
         name: name.trim(),
         brand: brand.trim() || null,
@@ -264,7 +296,7 @@ function AddItemSheet({
         color: swatch.name,
         swatch: swatch.value,
         image_path,
-        image_url: !image_path && validHttpUrl(remoteImageUrl) ? remoteImageUrl.trim() : null,
+        image_url: !image_path ? resolvedRemoteUrl : null,
         bg_removed,
         source_type: method === "album" || method === "camera" ? "owned" : "online",
         source_method: method,
@@ -458,16 +490,31 @@ function AddItemSheet({
           <div className="mt-5 space-y-3">
             <label className="block">
               <span className="text-xs text-muted-foreground">Product link</span>
-              <input
-                type="url"
-                required
-                value={sourceUrl}
-                onChange={(event) => setSourceUrl(event.target.value)}
-                placeholder="https://shop.example/item"
-                className="mt-1.5 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-              />
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  type="url"
+                  required
+                  value={sourceUrl}
+                  onChange={(event) => setSourceUrl(event.target.value)}
+                  onBlur={() => {
+                    if (validHttpUrl(sourceUrl) && !remoteImageUrl && !file) {
+                      void handleRemoteImageCutout(true);
+                    }
+                  }}
+                  placeholder="https://shop.example/item"
+                  className="min-w-0 flex-1 rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                />
+                <button
+                  type="button"
+                  disabled={removingBg || !validHttpUrl(sourceUrl)}
+                  onClick={() => void handleRemoteImageCutout(false)}
+                  className="glass shrink-0 rounded-2xl px-3.5 py-2 text-xs font-medium disabled:opacity-50"
+                >
+                  {removingBg ? <Loader2 className="size-4 animate-spin" /> : "Fetch photo"}
+                </button>
+              </div>
               <span className="mt-1 block text-[11px] text-muted-foreground">
-                No store sign-in needed. Add the item details below.
+                We&apos;ll automatically grab the product photo when available.
               </span>
             </label>
             <div className="block">
@@ -484,19 +531,33 @@ function AddItemSheet({
                 />
                 <button
                   type="button"
-                  disabled={removingBg || !validHttpUrl(remoteImageUrl)}
-                  onClick={() => void handleRemoteImageCutout()}
+                  disabled={
+                    removingBg || (!validHttpUrl(remoteImageUrl) && !validHttpUrl(sourceUrl))
+                  }
+                  onClick={() => void handleRemoteImageCutout(false)}
                   className="glass rounded-2xl px-3.5 py-2 text-xs font-medium disabled:opacity-50"
                 >
                   {removingBg ? <Loader2 className="size-4 animate-spin" /> : "Strip BG"}
                 </button>
               </div>
             </div>
-            {remotePreviewUrl && (
+            <label className="glass flex cursor-pointer items-center gap-3 rounded-2xl px-4 py-2.5 text-xs text-muted-foreground">
+              <Upload className="size-4" />
+              <span className="truncate">
+                {file?.name ?? "Or upload a product screenshot (auto background removal)"}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            {(activePreview || (validHttpUrl(remoteImageUrl) && !removingBg)) && (
               <div className="rounded-2xl border border-border bg-secondary/50 p-3">
                 <img
-                  src={remotePreviewUrl}
-                  alt="Cutout preview"
+                  src={activePreview ?? remoteImageUrl.trim()}
+                  alt="Online garment preview"
                   className="mx-auto max-h-36 object-contain"
                 />
               </div>

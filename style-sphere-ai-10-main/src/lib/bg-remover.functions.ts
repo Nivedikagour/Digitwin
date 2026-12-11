@@ -22,12 +22,27 @@ function decodeBase64Payload(raw: string): Uint8Array {
   return new Uint8Array(Buffer.from(cleaned, "base64"));
 }
 
-async function fetchRemoteImage(url: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+async function fetchRemoteImage(
+  url: string,
+  referer?: string,
+): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const parsed = new URL(url);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("Only HTTP/HTTPS image URLs are supported.");
   }
-  const response = await fetch(url);
+  const headers: Record<string, string> = {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+  };
+  if (referer) {
+    try {
+      headers["Referer"] = new URL(referer).origin + "/";
+    } catch {
+      // ignore invalid referer
+    }
+  }
+  const response = await fetch(url, { headers, redirect: "follow" });
   if (!response.ok) {
     throw new Error(`Could not fetch remote image (${response.status})`);
   }
@@ -41,6 +56,124 @@ async function fetchRemoteImage(url: string): Promise<{ bytes: Uint8Array; mimeT
   }
   return { bytes: new Uint8Array(buffer), mimeType };
 }
+
+function extractProductImageFromHtml(html: string, baseUrl: string): string | null {
+  const patterns = [
+    /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i,
+    /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image(?::src)?["']/i,
+    /"image"\s*:\s*"(https?:\/\/[^"]+)"/i,
+    /"image"\s*:\s*\[\s*"(https?:\/\/[^"]+)"/i,
+  ];
+  for (const re of patterns) {
+    const match = html.match(re);
+    const raw = match?.[1]?.trim();
+    if (raw) {
+      try {
+        return new URL(raw.replace(/&amp;/g, "&"), baseUrl).toString();
+      } catch {
+        // try next
+      }
+    }
+  }
+  return null;
+}
+
+const resolveOnlineInputSchema = z
+  .object({
+    sourceUrl: z.string().url().max(2000).optional(),
+    imageUrl: z.string().url().max(2000).optional(),
+    stripBg: z.boolean().default(true),
+  })
+  .refine((val) => Boolean(val.sourceUrl || val.imageUrl), {
+    message: "Provide a product link or image URL.",
+  });
+
+export type ResolveOnlineGarmentResult = {
+  ok: boolean;
+  resolvedImageUrl: string | null;
+  imageBase64: string | null;
+  mimeType: string;
+  bgRemoved: boolean;
+  reason?: string;
+};
+
+export const resolveOnlineGarment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => resolveOnlineInputSchema.parse(input))
+  .handler(async ({ data }): Promise<ResolveOnlineGarmentResult> => {
+    try {
+      let targetImageUrl = data.imageUrl?.trim() || null;
+
+      if (!targetImageUrl && data.sourceUrl) {
+        const pageRes = await fetch(data.sourceUrl, {
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          },
+          redirect: "follow",
+        });
+        if (pageRes.ok) {
+          const contentType = pageRes.headers.get("content-type") || "";
+          if (contentType.startsWith("image/")) {
+            targetImageUrl = data.sourceUrl;
+          } else {
+            const html = await pageRes.text();
+            targetImageUrl = extractProductImageFromHtml(html, data.sourceUrl);
+          }
+        }
+      }
+
+      if (!targetImageUrl) {
+        return {
+          ok: false,
+          resolvedImageUrl: null,
+          imageBase64: null,
+          mimeType: "image/jpeg",
+          bgRemoved: false,
+          reason:
+            "Could not detect a product image from that link — paste the image URL or upload a screenshot.",
+        };
+      }
+
+      const fetched = await fetchRemoteImage(targetImageUrl, data.sourceUrl);
+      if (data.stripBg) {
+        const stripped = await stripGarmentBackground({
+          imageBytes: fetched.bytes,
+          mimeType: fetched.mimeType,
+          fileName: "online-garment",
+        });
+        if (stripped.ok && stripped.pngBase64) {
+          return {
+            ok: true,
+            resolvedImageUrl: targetImageUrl,
+            imageBase64: stripped.pngBase64,
+            mimeType: "image/png",
+            bgRemoved: true,
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        resolvedImageUrl: targetImageUrl,
+        imageBase64: Buffer.from(fetched.bytes).toString("base64"),
+        mimeType: fetched.mimeType,
+        bgRemoved: false,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        resolvedImageUrl: data.imageUrl?.trim() || null,
+        imageBase64: null,
+        mimeType: "image/jpeg",
+        bgRemoved: false,
+        reason: error instanceof Error ? error.message : "Could not fetch product image",
+      };
+    }
+  });
 
 export const removeGarmentBackground = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
-export type AvatarProviderId = "mock" | "keenface" | "avaturn" | "sam3d-body";
+export type AvatarProviderId = "mock" | "keenface" | "avaturn" | "avatarsdk" | "sam3d-body";
 export type AvatarStyleMode = "realistic" | "stylized";
 
 export type FacePhotoInput = {

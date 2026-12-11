@@ -13,7 +13,9 @@ import {
 } from "@/server/avatar/gemini-polish";
 import type { AvatarGenerationOutput } from "@/server/avatar/types";
 
-const providerSchema = z.enum(["mock", "keenface", "avaturn", "sam3d-body"]).optional();
+const providerSchema = z
+  .enum(["mock", "keenface", "avaturn", "avatarsdk", "sam3d-body"])
+  .optional();
 const styleSchema = z.enum(["realistic", "stylized"]).optional();
 
 const photoFrameSchema = z.object({

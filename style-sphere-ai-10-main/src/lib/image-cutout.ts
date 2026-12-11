@@ -1,4 +1,4 @@
-import { removeGarmentBackground } from "@/lib/bg-remover.functions";
+import { removeGarmentBackground, resolveOnlineGarment } from "@/lib/bg-remover.functions";
 
 export type CutoutProcessResult = {
   processedFile: File;
@@ -24,14 +24,27 @@ export function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export function base64PngToFile(pngBase64: string, originalName: string): File {
-  const binary = atob(pngBase64);
+export function base64ToImageFile(base64: string, mimeType: string, originalName: string): File {
+  const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
+  const ext = mimeType.includes("png") ? "png" : mimeType.includes("webp") ? "webp" : "jpg";
   const baseName = originalName.replace(/\.[^.]+$/, "") || "garment";
-  return new File([bytes], `${baseName}-cutout.png`, { type: "image/png" });
+  return new File([bytes], `${baseName}.${ext}`, { type: mimeType || "image/jpeg" });
+}
+
+export function base64PngToFile(pngBase64: string, originalName: string): File {
+  return base64ToImageFile(
+    pngBase64,
+    "image/png",
+    `${originalName.replace(/\.[^.]+$/, "")}-cutout`,
+  );
+}
+
+export async function prepareFaceImageForUpload(file: File): Promise<File> {
+  return prepareGarmentImageForUpload(file);
 }
 
 /**
@@ -135,40 +148,57 @@ export async function processGarmentCutout(file: File): Promise<CutoutProcessRes
   }
 }
 
-export async function processRemoteGarmentCutout(imageUrl: string): Promise<{
+export async function processRemoteGarmentCutout(
+  imageUrl?: string,
+  sourceUrl?: string,
+  stripBg = true,
+): Promise<{
   processedFile: File | null;
   previewUrl: string | null;
+  resolvedImageUrl: string | null;
   bgRemoved: boolean;
   fallback: boolean;
   reason?: string;
 }> {
   try {
-    const result = await removeGarmentBackground({
-      data: { imageUrl },
+    const result = await resolveOnlineGarment({
+      data: {
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(sourceUrl ? { sourceUrl } : {}),
+        stripBg,
+      },
     });
-    if (result.ok && result.pngBase64) {
-      const processedFile = base64PngToFile(result.pngBase64, "online-garment");
+    if (result.ok && result.imageBase64) {
+      const processedFile = base64ToImageFile(
+        result.imageBase64,
+        result.mimeType,
+        result.bgRemoved ? "online-garment-cutout" : "online-garment",
+      );
       return {
         processedFile,
         previewUrl: URL.createObjectURL(processedFile),
-        bgRemoved: true,
-        fallback: false,
+        resolvedImageUrl: result.resolvedImageUrl,
+        bgRemoved: result.bgRemoved,
+        fallback: !result.bgRemoved,
+        reason: result.reason,
       };
     }
     return {
       processedFile: null,
       previewUrl: null,
+      resolvedImageUrl: result.resolvedImageUrl,
       bgRemoved: false,
       fallback: true,
-      reason: result.ok ? undefined : result.reason,
+      reason: result.reason,
     };
   } catch (error) {
     return {
       processedFile: null,
       previewUrl: null,
+      resolvedImageUrl: imageUrl ?? null,
       bgRemoved: false,
       fallback: true,
-      reason: error instanceof Error ? error.message : "Background removal failed",
+      reason: error instanceof Error ? error.message : "Could not fetch product image",
     };
   }
 }

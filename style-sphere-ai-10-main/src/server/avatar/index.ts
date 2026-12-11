@@ -1,4 +1,5 @@
 import { avaturnAdapter } from "./avaturn.adapter";
+import { avatarSdkAdapter } from "./avatarsdk.adapter";
 import { analyzeUserAppearanceWithGemini } from "./gemini-polish";
 import { keenFaceAdapter } from "./keenface.adapter";
 import { mockAvatarAdapter } from "./mock.adapter";
@@ -18,6 +19,7 @@ const ADAPTERS: Record<AvatarProviderId, AvatarProviderAdapter> = {
   mock: mockAvatarAdapter,
   keenface: keenFaceAdapter,
   avaturn: avaturnAdapter,
+  avatarsdk: avatarSdkAdapter,
   "sam3d-body": sam3dBodyAdapter,
 };
 
@@ -31,6 +33,7 @@ export function getConfiguredAvatarCapabilities() {
       mock: true,
       keenface: keenFaceAdapter.isConfigured(),
       avaturn: avaturnAdapter.isConfigured(),
+      avatarsdk: avatarSdkAdapter.isConfigured(),
       avaturnWebSdk: true,
       "sam3d-body": sam3dBodyAdapter.isConfigured(),
     },
@@ -61,8 +64,8 @@ function buildFallbackChain(
 
   const baseOrder: AvatarProviderId[] =
     flow === "video"
-      ? ["sam3d-body", "avaturn", "keenface", "mock"]
-      : ["avaturn", "keenface", "mock"];
+      ? ["sam3d-body", "avaturn", "avatarsdk", "keenface", "mock"]
+      : ["avaturn", "avatarsdk", "keenface", "mock"];
 
   const orderedIds: AvatarProviderId[] = [];
   if (preferred && preferred in ADAPTERS) orderedIds.push(preferred);
@@ -113,7 +116,10 @@ export async function runVideoAvatarPipeline(
       };
     }
 
-    if ((adapter.id === "avaturn" || adapter.id === "keenface") && !hasFrames) {
+    if (
+      (adapter.id === "avaturn" || adapter.id === "avatarsdk" || adapter.id === "keenface") &&
+      !hasFrames
+    ) {
       continue;
     }
 

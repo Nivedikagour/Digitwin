@@ -170,26 +170,22 @@ async function runAvaturnHeadlessPipeline(
 
   const side1 = photos.find((p) => p.angle === "left");
   const side2 = photos.find((p) => p.angle === "right");
-  if (side1) {
-    const s1Bytes = decodeBase64Bytes(side1.base64);
-    if (s1Bytes.byteLength >= 1024) {
-      form.append(
-        "image-side-1",
-        new Blob([toBlobPart(s1Bytes)], { type: side1.mimeType || "image/jpeg" }),
-        "side1.jpg",
-      );
-    }
-  }
-  if (side2) {
-    const s2Bytes = decodeBase64Bytes(side2.base64);
-    if (s2Bytes.byteLength >= 1024) {
-      form.append(
-        "image-side-2",
-        new Blob([toBlobPart(s2Bytes)], { type: side2.mimeType || "image/jpeg" }),
-        "side2.jpg",
-      );
-    }
-  }
+  const s1Bytes = side1 ? decodeBase64Bytes(side1.base64) : frontBytes;
+  const s2Bytes = side2 ? decodeBase64Bytes(side2.base64) : s1Bytes;
+  const validS1 = s1Bytes.byteLength >= 1024 ? s1Bytes : frontBytes;
+  const validS2 = s2Bytes.byteLength >= 1024 ? s2Bytes : validS1;
+
+  // Avaturn REST requires image-frontal, image-side-1, and image-side-2
+  form.append(
+    "image-side-1",
+    new Blob([toBlobPart(validS1)], { type: side1?.mimeType || front.mimeType || "image/jpeg" }),
+    "side1.jpg",
+  );
+  form.append(
+    "image-side-2",
+    new Blob([toBlobPart(validS2)], { type: side2?.mimeType || front.mimeType || "image/jpeg" }),
+    "side2.jpg",
+  );
 
   const uploadRes = await fetch(uploadUrl, {
     method: "POST",
@@ -202,7 +198,7 @@ async function runAvaturnHeadlessPipeline(
 
   // 3. Poll avatar status until ready, then trigger GLB export
   let ready = false;
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+  for (let attempt = 0; attempt < 15; attempt += 1) {
     await sleep(2000);
     const statusRes = await fetch(`${AVATURN_API_BASE}/avatars/${encodeURIComponent(avatarId)}`, {
       headers: { Authorization: `Bearer ${apiKey}` },
@@ -225,7 +221,7 @@ async function runAvaturnHeadlessPipeline(
   }
 
   let glbDownloadUrl: string | null = null;
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
     const expRes = await fetch(
       `${AVATURN_API_BASE}/exports/new?avatar_id=${encodeURIComponent(avatarId)}`,
       {

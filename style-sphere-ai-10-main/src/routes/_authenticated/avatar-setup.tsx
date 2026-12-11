@@ -23,7 +23,7 @@ import { AvaturnCreatorModal } from "@/components/AvaturnCreator";
 import { useAuth } from "@/hooks/useAuth";
 import { saveProfile, uploadToWardrobe } from "@/lib/wardrobe.api";
 import { generatePrivacyAvatar, generateVideoAvatar } from "@/lib/avatar.functions";
-import { fileToBase64 } from "@/lib/image-cutout";
+import { fileToBase64, prepareFaceImageForUpload } from "@/lib/image-cutout";
 import { analyzeFacePhoto, type FaceQualityReport } from "@/lib/face-analysis";
 import { extractVideoFrames } from "@/lib/video-frames";
 import type { AvatarStyleMode } from "@/server/avatar/types";
@@ -284,6 +284,7 @@ function VideoScan({ onBack }: { onBack: () => void }) {
   const { user } = useAuth();
   const [video, setVideo] = useState<File | null>(null);
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyleMode>("realistic");
+  const [bodyFrame, setBodyFrame] = useState<"Female" | "Male">("Female");
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState("");
   const file = video?.name ?? null;
@@ -303,6 +304,7 @@ function VideoScan({ onBack }: { onBack: () => void }) {
         data: {
           videoStoragePath: path,
           extractedFrames,
+          gender: bodyFrame,
           avatarStyle,
         },
       });
@@ -322,7 +324,7 @@ function VideoScan({ onBack }: { onBack: () => void }) {
         face_shape: traits?.faceShape ?? undefined,
         eye_shape: traits?.eyeShape ?? undefined,
         eye_color: traits?.eyeColor ?? undefined,
-        gender: traits?.gender ?? undefined,
+        gender: bodyFrame,
         avatar_job_id: generated.jobId ?? null,
         onboarded: true,
       });
@@ -348,6 +350,13 @@ function VideoScan({ onBack }: { onBack: () => void }) {
         </p>
 
         <StyleModeSelector value={avatarStyle} onChange={setAvatarStyle} />
+
+        <ChoiceGroup
+          label="Body frame"
+          values={["Female", "Male"]}
+          selected={bodyFrame}
+          onSelect={(v) => setBodyFrame(v === "Male" ? "Male" : "Female")}
+        />
 
         <label className="glass mt-6 flex cursor-pointer flex-col items-center justify-center rounded-3xl border border-dashed border-glass-border px-6 py-14 text-center transition-transform hover:-translate-y-0.5">
           <span className="cta mb-4 flex size-12 items-center justify-center rounded-2xl">
@@ -418,10 +427,13 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
   const { user } = useAuth();
   const [frontFace, setFrontFace] = useState<File | null>(null);
   const [sideFace, setSideFace] = useState<File | null>(null);
+  const [rightFace, setRightFace] = useState<File | null>(null);
   const [frontPreview, setFrontPreview] = useState<string | null>(null);
   const [sidePreview, setSidePreview] = useState<string | null>(null);
+  const [rightPreview, setRightPreview] = useState<string | null>(null);
   const [faceQuality, setFaceQuality] = useState<FaceQualityReport | null>(null);
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyleMode>("realistic");
+  const [bodyFrame, setBodyFrame] = useState<"Female" | "Male">("Female");
   const [shape, setShape] = useState(shapes[0]);
   const [tone, setTone] = useState(skinTones[1]);
   const [toneTouched, setToneTouched] = useState(false);
@@ -438,10 +450,12 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
     return () => {
       if (frontPreview) URL.revokeObjectURL(frontPreview);
       if (sidePreview) URL.revokeObjectURL(sidePreview);
+      if (rightPreview) URL.revokeObjectURL(rightPreview);
     };
-  }, [frontPreview, sidePreview]);
+  }, [frontPreview, sidePreview, rightPreview]);
 
-  async function onPickFace(angle: "front" | "left", file: File | null) {
+  async function onPickFace(angle: "front" | "left" | "right", rawFile: File | null) {
+    const file = rawFile ? await prepareFaceImageForUpload(rawFile) : null;
     if (angle === "front") {
       if (frontPreview) URL.revokeObjectURL(frontPreview);
       setFrontFace(file);
@@ -456,10 +470,14 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
       } else {
         setFaceQuality(null);
       }
-    } else {
+    } else if (angle === "left") {
       if (sidePreview) URL.revokeObjectURL(sidePreview);
       setSideFace(file);
       setSidePreview(file ? URL.createObjectURL(file) : null);
+    } else {
+      if (rightPreview) URL.revokeObjectURL(rightPreview);
+      setRightFace(file);
+      setRightPreview(file ? URL.createObjectURL(file) : null);
     }
   }
 
@@ -494,6 +512,13 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
           angle: "left",
         });
       }
+      if (rightFace) {
+        facePhotos.push({
+          base64: await fileToBase64(rightFace),
+          mimeType: rightFace.type || "image/jpeg",
+          angle: "right",
+        });
+      }
 
       const generated = await generatePrivacyAvatar({
         data: {
@@ -504,6 +529,7 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
           skinHex: faceQuality?.skinHex ?? null,
           hairStyle,
           hairColor,
+          gender: bodyFrame,
           avatarStyle,
         },
       });
@@ -521,7 +547,7 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
         eye_color: traits?.eyeColor ?? eyeColor,
         hair_style: traits?.hairStyle ?? hairStyle,
         hair_color: traits?.hairColor ?? hairColor,
-        gender: traits?.gender ?? undefined,
+        gender: bodyFrame,
         facial_features: facialFeatures.trim() || null,
         avatar_face_photo_path: facePath,
         avatar_glb_path: generated.avatarGlbPath ?? null,
@@ -566,7 +592,14 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
 
         <StyleModeSelector value={avatarStyle} onChange={setAvatarStyle} />
 
-        <div className="mt-7 grid gap-4 sm:grid-cols-2">
+        <ChoiceGroup
+          label="Body frame"
+          values={["Female", "Male"]}
+          selected={bodyFrame}
+          onSelect={(v) => setBodyFrame(v === "Male" ? "Male" : "Female")}
+        />
+
+        <div className="mt-7 grid gap-4 sm:grid-cols-3">
           <div className="glass relative rounded-3xl p-4">
             <p className="text-xs font-medium">Front face photo (optional)</p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -622,7 +655,7 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
           </div>
 
           <div className="glass relative rounded-3xl p-4">
-            <p className="text-xs font-medium">Side profile (optional)</p>
+            <p className="text-xs font-medium">Left profile (optional)</p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
               Improves 3D facial depth &amp; profile accuracy
             </p>
@@ -630,13 +663,13 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
               <div className="relative mt-3 aspect-square max-h-40 overflow-hidden rounded-2xl bg-secondary">
                 <img
                   src={sidePreview}
-                  alt="Side profile preview"
+                  alt="Left profile preview"
                   className="size-full object-cover"
                 />
                 <button
                   type="button"
                   onClick={() => void onPickFace("left", null)}
-                  aria-label="Remove side photo"
+                  aria-label="Remove left photo"
                   className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-background/80"
                 >
                   <X className="size-3.5" />
@@ -645,12 +678,45 @@ function DescribeBody({ onBack, onOpenStudio }: { onBack: () => void; onOpenStud
             ) : (
               <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border py-8 text-xs text-muted-foreground hover:text-foreground">
                 <Upload className="mb-2 size-5 text-primary" />
-                Upload side angle
+                Upload left angle
                 <input
                   type="file"
                   accept="image/*"
                   className="hidden"
                   onChange={(e) => void onPickFace("left", e.target.files?.[0] ?? null)}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="glass relative rounded-3xl p-4">
+            <p className="text-xs font-medium">Right profile (optional)</p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">Adds full 3D side symmetry</p>
+            {rightPreview ? (
+              <div className="relative mt-3 aspect-square max-h-40 overflow-hidden rounded-2xl bg-secondary">
+                <img
+                  src={rightPreview}
+                  alt="Right profile preview"
+                  className="size-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => void onPickFace("right", null)}
+                  aria-label="Remove right photo"
+                  className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-background/80"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            ) : (
+              <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border py-8 text-xs text-muted-foreground hover:text-foreground">
+                <Upload className="mb-2 size-5 text-primary" />
+                Upload right angle
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void onPickFace("right", e.target.files?.[0] ?? null)}
                 />
               </label>
             )}

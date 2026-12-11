@@ -495,19 +495,37 @@ function HairSculpt({
 
   const matProps = {
     color,
-    roughness: isStylized ? 0.42 : 0.58,
-    sheen: isStylized ? 0.45 : 0.25,
-    sheenRoughness: 0.45,
+    roughness: isStylized ? 0.34 : 0.54,
+    metalness: 0.04,
+    sheen: isStylized ? 0.65 : 0.28,
+    sheenRoughness: 0.4,
     sheenColor: new THREE.Color("#f5ebff"),
+    clearcoat: isStylized ? 0.14 : 0.04,
+    clearcoatRoughness: 0.35,
   };
+
+  // Signature Korean-Reels curtain bangs / side-swept wisps
+  const curtainBangs = (
+    <>
+      <mesh position={[-0.068, 0.055, 0.115]} rotation={[0.18, 0.28, 0.42]} castShadow>
+        <capsuleGeometry args={[0.032, 0.095, 8, 16]} />
+        <meshPhysicalMaterial {...matProps} />
+      </mesh>
+      <mesh position={[0.068, 0.055, 0.115]} rotation={[0.18, -0.28, -0.42]} castShadow>
+        <capsuleGeometry args={[0.032, 0.095, 8, 16]} />
+        <meshPhysicalMaterial {...matProps} />
+      </mesh>
+    </>
+  );
 
   if (lower.includes("short")) {
     return (
-      <group position={[0, 0.04, -0.015]}>
-        <mesh scale={[1.04, 0.96, 1.06]} castShadow>
-          <sphereGeometry args={[0.145, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
+      <group position={[0, 0.035, -0.015]}>
+        <mesh scale={[1.05, 0.98, 1.07]} castShadow>
+          <sphereGeometry args={[0.146, 32, 26, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
           <meshPhysicalMaterial {...matProps} />
         </mesh>
+        {curtainBangs}
       </group>
     );
   }
@@ -515,57 +533,69 @@ function HairSculpt({
   if (lower.includes("bun")) {
     return (
       <group position={[0, 0.03, -0.01]}>
-        <mesh scale={[1.04, 0.96, 1.06]} castShadow>
-          <sphereGeometry args={[0.146, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.64]} />
+        <mesh scale={[1.05, 0.98, 1.07]} castShadow>
+          <sphereGeometry args={[0.147, 32, 26, 0, Math.PI * 2, 0, Math.PI * 0.64]} />
           <meshPhysicalMaterial {...matProps} />
         </mesh>
-        <mesh position={[0, 0.14, -0.09]} castShadow>
-          <sphereGeometry args={[0.072, 20, 20]} />
+        <mesh position={[0, 0.145, -0.095]} castShadow>
+          <sphereGeometry args={[0.072, 24, 24]} />
           <meshPhysicalMaterial {...matProps} />
         </mesh>
+        {curtainBangs}
       </group>
     );
   }
 
-  // Long / Wavy / Straight / Curly / Braids: flowing crown + back + side locks
+  // Long / Wavy / Straight / Curly / Braids: layered crown, curtain bangs, silky side strands, flowing back
   const isCurly = lower.includes("curly") || lower.includes("braid");
   const isWavy = lower.includes("wavy");
-  const length = lower.includes("braid") ? 0.56 : 0.5;
-  const sideWidth = isCurly ? 0.075 : isWavy ? 0.062 : 0.052;
+  const length = lower.includes("braid") ? 0.56 : 0.52;
+  const sideWidth = isCurly ? 0.058 : isWavy ? 0.048 : 0.042;
 
   return (
     <group position={[0, 0.03, -0.01]}>
-      {/* Crown */}
-      <mesh scale={[1.06, 0.96, 1.08]} castShadow>
-        <sphereGeometry args={[0.148, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.66]} />
+      <mesh scale={[1.07, 0.98, 1.09]} castShadow>
+        <sphereGeometry args={[0.149, 32, 26, 0, Math.PI * 2, 0, Math.PI * 0.66]} />
         <meshPhysicalMaterial {...matProps} />
       </mesh>
-      {/* Back cascade */}
-      <mesh position={[0, -length * 0.42, -0.085]} scale={[1.1, 1, 0.65]} castShadow>
-        <capsuleGeometry args={[isCurly ? 0.145 : 0.125, length * 0.65, 10, 22]} />
+      {curtainBangs}
+      {/* Layered back volume */}
+      <mesh position={[0, -length * 0.4, -0.088]} scale={[1.15, 1, 0.62]} castShadow>
+        <capsuleGeometry args={[isCurly ? 0.145 : 0.125, length * 0.66, 12, 24]} />
         <meshPhysicalMaterial {...matProps} />
       </mesh>
-      {/* Left & right framing locks */}
+      {/* Left & right silky cheek-framing locks */}
       <mesh
-        position={[-0.125, -length * 0.34, 0.015]}
-        rotation={[0.05, 0, 0.08]}
-        scale={[0.85, 1, 0.85]}
+        position={[-0.122, -length * 0.34, 0.025]}
+        rotation={[0.06, 0.08, 0.07]}
+        scale={[0.8, 1, 0.85]}
         castShadow
       >
-        <capsuleGeometry args={[sideWidth, length * 0.58, 8, 16]} />
+        <capsuleGeometry args={[sideWidth, length * 0.58, 10, 18]} />
         <meshPhysicalMaterial {...matProps} />
       </mesh>
       <mesh
-        position={[0.125, -length * 0.34, 0.015]}
-        rotation={[0.05, 0, -0.08]}
-        scale={[0.85, 1, 0.85]}
+        position={[0.122, -length * 0.34, 0.025]}
+        rotation={[0.06, -0.08, -0.07]}
+        scale={[0.8, 1, 0.85]}
         castShadow
       >
-        <capsuleGeometry args={[sideWidth, length * 0.58, 8, 16]} />
+        <capsuleGeometry args={[sideWidth, length * 0.58, 10, 18]} />
         <meshPhysicalMaterial {...matProps} />
       </mesh>
     </group>
   );
+}
+
+function useSculptedLatheGeometry(points: Array<[number, number]>, segments = 48) {
+  return useMemo(() => {
+    const curve = new THREE.SplineCurve(points.map(([r, y]) => new THREE.Vector2(r, y)));
+    const sampled = curve.getPoints(36);
+    const geom = new THREE.LatheGeometry(sampled, segments);
+    geom.computeVertexNormals();
+    return geom;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(points), segments]);
 }
 
 function ParametricFashionTwin({
@@ -589,20 +619,24 @@ function ParametricFashionTwin({
   const eyeColor = useMemo(() => resolveEyeColor(profile), [profile]);
 
   const lipColor = useMemo(() => {
-    return skinColor.clone().lerp(new THREE.Color("#b85d64"), isStylized ? 0.42 : 0.28);
+    return skinColor.clone().lerp(new THREE.Color("#c45b68"), isStylized ? 0.48 : 0.32);
+  }, [skinColor, isStylized]);
+
+  const blushColor = useMemo(() => {
+    return skinColor.clone().lerp(new THREE.Color("#f08c84"), isStylized ? 0.36 : 0.18);
   }, [skinColor, isStylized]);
 
   const skinMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
         color: skinColor,
-        roughness: isStylized ? 0.38 : 0.5,
+        roughness: isStylized ? 0.34 : 0.48,
         metalness: 0.0,
-        sheen: isStylized ? 0.55 : 0.22,
-        sheenRoughness: 0.48,
-        sheenColor: skinColor.clone().lerp(new THREE.Color("#ffe0d2"), 0.5),
-        clearcoat: isStylized ? 0.08 : 0.02,
-        clearcoatRoughness: 0.42,
+        sheen: isStylized ? 0.62 : 0.24,
+        sheenRoughness: 0.44,
+        sheenColor: skinColor.clone().lerp(new THREE.Color("#ffe5d8"), 0.55),
+        clearcoat: isStylized ? 0.1 : 0.02,
+        clearcoatRoughness: 0.4,
       }),
     [skinColor, isStylized],
   );
@@ -611,13 +645,60 @@ function ParametricFashionTwin({
     return () => skinMaterial.dispose();
   }, [skinMaterial]);
 
+  // Continuous smooth anatomical torso contour (clavicle -> chest -> tapered waist -> curved hips)
+  const torsoGeometry = useSculptedLatheGeometry([
+    [0.056, 2.08],
+    [0.145 * metrics.shoulderScale, 2.0],
+    [0.192 * metrics.shoulderScale, 1.9],
+    [0.175 * metrics.chestScale, 1.77],
+    [0.142 * metrics.waistScale, 1.56],
+    [0.165 * metrics.hipScale, 1.4],
+    [0.184 * metrics.hipScale, 1.28],
+    [0.12 * metrics.hipScale, 1.18],
+  ]);
+
+  // Smooth sculpted leg contour (thigh -> knee -> calf -> ankle)
+  const legGeometry = useSculptedLatheGeometry(
+    [
+      [0.088 * metrics.hipScale, 1.18],
+      [0.082 * metrics.hipScale, 0.96],
+      [0.058 * metrics.widthScale, 0.72],
+      [0.062 * metrics.widthScale, 0.5],
+      [0.044 * metrics.widthScale, 0.24],
+      [0.036 * metrics.widthScale, 0.08],
+    ],
+    28,
+  );
+
+  // Tapered V-line head contour (crown -> temples -> cheekbones -> delicate V-chin)
+  const headGeometry = useSculptedLatheGeometry(
+    [
+      [0.01, 0.165],
+      [0.105, 0.13],
+      [0.136, 0.055],
+      [0.128, -0.02],
+      [0.098, -0.09],
+      [0.058, -0.142],
+      [0.008, -0.162],
+    ],
+    40,
+  );
+
+  useEffect(() => {
+    return () => {
+      torsoGeometry.dispose();
+      legGeometry.dispose();
+      headGeometry.dispose();
+    };
+  }, [torsoGeometry, legGeometry, headGeometry]);
+
   const faceShapeScale = useMemo<[number, number, number]>(() => {
     const f = (profile?.face_shape || "").toLowerCase();
-    if (f.includes("round")) return [1.06, 0.96, 1.0];
-    if (f.includes("square")) return [1.05, 0.98, 1.02];
-    if (f.includes("long")) return [0.92, 1.08, 0.98];
+    if (f.includes("round")) return [1.05, 0.96, 1.0];
+    if (f.includes("square")) return [1.04, 0.98, 1.02];
+    if (f.includes("long")) return [0.92, 1.07, 0.98];
     if (f.includes("heart")) return [1.02, 1.0, 0.96];
-    return [0.96, 1.04, 1.0];
+    return [0.96, 1.02, 1.0];
   }, [profile?.face_shape]);
 
   useFrame((state, rawDelta) => {
@@ -626,9 +707,8 @@ function ParametricFashionTwin({
     if (autoRotate) {
       group.current.rotation.y += delta * 0.14;
     }
-    // Gentle studio breathing motion
     const t = state.clock.elapsedTime;
-    group.current.position.y = -1.42 + Math.sin(t * 1.4) * 0.008;
+    group.current.position.y = -1.42 + Math.sin(t * 1.4) * 0.007;
   });
 
   const activeSlots = (["bottom", "top", "outer", "shoes", "accessory"] as const).filter((slot) =>
@@ -637,53 +717,98 @@ function ParametricFashionTwin({
 
   const hasTop = Boolean(garments.top || garments.outer);
   const hasBottom = Boolean(garments.bottom);
-  const baseGarmentColor = isStylized ? "#ede4da" : "#dfd4c8";
+  const baseGarmentColor = isStylized ? "#efe6dc" : "#dfd4c8";
 
   return (
     <group ref={group} position={[0, -1.42, 0]} scale={[1, metrics.heightScale, 1]}>
-      {/* Head: either reconstructed 3D head GLB or sculpted tailored head + hair */}
+      {/* Head: either reconstructed 3D head GLB or sculpted Korean-Reels editorial head + hair */}
       {headUrl ? (
         <Suspense fallback={null}>
           <ReconstructedHead url={headUrl} yOffset={2.36} widthScale={metrics.widthScale} />
         </Suspense>
       ) : (
         <group position={[0, 2.34, 0.01]} scale={faceShapeScale}>
-          {/* Sculpted head */}
-          <mesh scale={[0.92, 1.12, 0.96]} material={skinMaterial} castShadow>
-            <sphereGeometry args={[0.142, 32, 32]} />
-          </mesh>
+          {/* Sculpted V-line head */}
+          <mesh
+            geometry={headGeometry}
+            scale={[0.98, 1, 0.96]}
+            material={skinMaterial}
+            castShadow
+          />
           {/* Ears */}
-          <mesh position={[-0.132, -0.01, -0.01]} scale={[0.4, 0.85, 0.6]} material={skinMaterial}>
-            <sphereGeometry args={[0.032, 12, 12]} />
+          <mesh
+            position={[-0.125, -0.012, -0.01]}
+            scale={[0.38, 0.8, 0.55]}
+            material={skinMaterial}
+          >
+            <sphereGeometry args={[0.03, 12, 12]} />
           </mesh>
-          <mesh position={[0.132, -0.01, -0.01]} scale={[0.4, 0.85, 0.6]} material={skinMaterial}>
-            <sphereGeometry args={[0.032, 12, 12]} />
+          <mesh position={[0.125, -0.012, -0.01]} scale={[0.38, 0.8, 0.55]} material={skinMaterial}>
+            <sphereGeometry args={[0.03, 12, 12]} />
           </mesh>
-          {/* Eyes + irises + brows */}
-          {[-0.048, 0.048].map((ex, i) => (
-            <group key={i} position={[ex, 0.022, 0.12]}>
-              <mesh scale={[1.15, 0.72, 0.5]}>
-                <sphereGeometry args={[0.02, 16, 16]} />
-                <meshPhysicalMaterial color="#faf8f6" roughness={0.12} clearcoat={1} />
+          {/* Soft Korean editorial cheek blush */}
+          {[-0.068, 0.068].map((bx, i) => (
+            <mesh key={i} position={[bx, -0.034, 0.102]} scale={[1.2, 0.75, 0.4]}>
+              <sphereGeometry args={[0.022, 12, 12]} />
+              <meshStandardMaterial
+                color={blushColor}
+                roughness={0.85}
+                transparent
+                opacity={0.45}
+              />
+            </mesh>
+          ))}
+          {/* Expressive glossy Korean 3D eyes + upper lash line + catchlights + brows */}
+          {[-0.044, 0.044].map((ex, i) => (
+            <group key={i} position={[ex, 0.016, 0.114]}>
+              {/* Sclera */}
+              <mesh scale={[1.22, 0.84, 0.52]}>
+                <sphereGeometry args={[0.02, 18, 18]} />
+                <meshPhysicalMaterial color="#fcfaf8" roughness={0.08} clearcoat={1} />
               </mesh>
-              <mesh position={[0, 0, 0.009]}>
-                <sphereGeometry args={[0.01, 14, 14]} />
-                <meshPhysicalMaterial color={eyeColor} roughness={0.08} clearcoat={1} />
+              {/* Iris */}
+              <mesh position={[0, -0.001, 0.008]} scale={[1, 1.05, 0.6]}>
+                <sphereGeometry args={[0.012, 16, 16]} />
+                <meshPhysicalMaterial color={eyeColor} roughness={0.06} clearcoat={1} />
               </mesh>
-              <mesh position={[0, 0.03, -0.002]} rotation={[0, 0, ex < 0 ? 0.08 : -0.08]}>
-                <capsuleGeometry args={[0.0045, 0.026, 4, 8]} />
-                <meshStandardMaterial color={hairColor} roughness={0.7} />
+              {/* Pupil */}
+              <mesh position={[0, -0.001, 0.013]}>
+                <sphereGeometry args={[0.0055, 12, 12]} />
+                <meshBasicMaterial color="#140f12" />
+              </mesh>
+              {/* Glossy Reels eye catchlights */}
+              <mesh position={[0.0045, 0.005, 0.0155]}>
+                <sphereGeometry args={[0.003, 8, 8]} />
+                <meshBasicMaterial color="#ffffff" />
+              </mesh>
+              <mesh position={[-0.004, -0.004, 0.015]}>
+                <sphereGeometry args={[0.0016, 8, 8]} />
+                <meshBasicMaterial color="#ffffff" />
+              </mesh>
+              {/* Curved upper eyelash / eyeliner wing */}
+              <mesh
+                position={[0, 0.009, 0.004]}
+                rotation={[0.2, 0, ex < 0 ? 0.1 : -0.1]}
+                scale={[1.25, 0.45, 0.7]}
+              >
+                <torusGeometry args={[0.018, 0.0032, 8, 18, Math.PI]} />
+                <meshStandardMaterial color="#1a1417" roughness={0.4} />
+              </mesh>
+              {/* Delicate arched brow */}
+              <mesh position={[0, 0.032, -0.002]} rotation={[0, 0, ex < 0 ? 0.1 : -0.1]}>
+                <capsuleGeometry args={[0.0038, 0.026, 4, 8]} />
+                <meshStandardMaterial color={hairColor} roughness={0.65} />
               </mesh>
             </group>
           ))}
-          {/* Subtle nose bridge */}
-          <mesh position={[0, -0.012, 0.134]} rotation={[0.12, 0, 0]} material={skinMaterial}>
-            <capsuleGeometry args={[0.012, 0.03, 6, 12]} />
+          {/* Refined petite nose bridge */}
+          <mesh position={[0, -0.018, 0.125]} rotation={[0.14, 0, 0]} material={skinMaterial}>
+            <capsuleGeometry args={[0.009, 0.024, 6, 12]} />
           </mesh>
-          {/* Natural lips */}
-          <mesh position={[0, -0.068, 0.122]} scale={[1.4, 0.58, 0.7]}>
-            <sphereGeometry args={[0.02, 16, 16]} />
-            <meshPhysicalMaterial color={lipColor} roughness={0.32} clearcoat={0.25} />
+          {/* Gradient rose-tinted lips */}
+          <mesh position={[0, -0.072, 0.112]} scale={[1.35, 0.55, 0.65]}>
+            <sphereGeometry args={[0.017, 16, 16]} />
+            <meshPhysicalMaterial color={lipColor} roughness={0.26} clearcoat={0.38} />
           </mesh>
           {/* Tailored 3D Hair */}
           <HairSculpt
@@ -694,107 +819,85 @@ function ParametricFashionTwin({
         </group>
       )}
 
-      {/* Neck */}
+      {/* Slender Neck */}
       <mesh position={[0, 2.13, 0]} material={skinMaterial} castShadow>
-        <cylinderGeometry args={[0.058, 0.068, 0.2, 20]} />
+        <cylinderGeometry args={[0.052, 0.06, 0.19, 24]} />
       </mesh>
 
-      {/* Upper torso / shoulders / chest */}
+      {/* Seamless sculpted torso (shoulders -> chest -> tapered waist -> hips) */}
       <mesh
-        position={[0, 1.84, 0]}
-        scale={[metrics.shoulderScale, 1, metrics.chestScale * 0.78]}
+        geometry={torsoGeometry}
+        scale={[1, 1, 0.76 * (metrics.chestScale / metrics.shoulderScale)]}
         material={skinMaterial}
         castShadow
-      >
-        <cylinderGeometry
-          args={[0.205, 0.155 * (metrics.waistScale / metrics.shoulderScale), 0.44, 28]}
-        />
-      </mesh>
+      />
 
-      {/* Waist / mid torso */}
-      <mesh
-        position={[0, 1.54, 0]}
-        scale={[metrics.waistScale, 1, metrics.waistScale * 0.78]}
-        material={skinMaterial}
-        castShadow
-      >
-        <cylinderGeometry
-          args={[0.155, 0.175 * (metrics.hipScale / metrics.waistScale), 0.26, 28]}
-        />
-      </mesh>
-
-      {/* Pelvis / hips */}
-      <mesh
-        position={[0, 1.33, 0]}
-        scale={[metrics.hipScale, 1, metrics.hipScale * 0.8]}
-        material={skinMaterial}
-        castShadow
-      >
-        <cylinderGeometry args={[0.175, 0.185, 0.24, 28]} />
-      </mesh>
-
-      {/* Arms + Hands */}
+      {/* Graceful poised arms + hands */}
       {[-1, 1].map((side) => (
         <group
           key={side}
-          position={[side * 0.255 * metrics.shoulderScale, 1.97, 0]}
-          rotation={[0, 0, side * -0.14]}
+          position={[side * 0.19 * metrics.shoulderScale, 1.98, 0]}
+          rotation={[0.04, 0, side * -0.11]}
         >
-          <mesh position={[0, -0.18, 0]} material={skinMaterial} castShadow>
-            <capsuleGeometry args={[0.044 * metrics.widthScale, 0.28, 8, 16]} />
+          <mesh position={[0, -0.17, 0]} material={skinMaterial} castShadow>
+            <capsuleGeometry args={[0.039 * metrics.widthScale, 0.27, 10, 18]} />
           </mesh>
           <mesh
-            position={[side * 0.025, -0.46, 0.03]}
-            rotation={[-0.12, 0, side * 0.06]}
+            position={[side * 0.018, -0.45, 0.035]}
+            rotation={[-0.14, 0, side * 0.07]}
             material={skinMaterial}
             castShadow
           >
-            <capsuleGeometry args={[0.036 * metrics.widthScale, 0.26, 8, 16]} />
+            <capsuleGeometry args={[0.031 * metrics.widthScale, 0.25, 10, 18]} />
           </mesh>
-          <mesh position={[side * 0.035, -0.64, 0.05]} material={skinMaterial}>
-            <sphereGeometry args={[0.038, 12, 12]} />
+          <mesh
+            position={[side * 0.028, -0.63, 0.06]}
+            scale={[0.78, 1.25, 0.55]}
+            material={skinMaterial}
+          >
+            <sphereGeometry args={[0.034, 14, 14]} />
           </mesh>
         </group>
       ))}
 
-      {/* Legs + Feet */}
-      {[-0.105 * metrics.hipScale, 0.105 * metrics.hipScale].map((x, idx) => (
+      {/* Sculpted legs + feet */}
+      {[-0.095 * metrics.hipScale, 0.095 * metrics.hipScale].map((x, idx) => (
         <group key={idx} position={[x, 0, 0]}>
-          <mesh position={[0, 0.96, 0]} material={skinMaterial} castShadow>
-            <capsuleGeometry args={[0.078 * metrics.hipScale, 0.36, 8, 18]} />
-          </mesh>
-          <mesh position={[0, 0.45, 0]} material={skinMaterial} castShadow>
-            <capsuleGeometry args={[0.054 * metrics.widthScale, 0.44, 8, 18]} />
-          </mesh>
-          <mesh position={[0, 0.05, 0.045]} material={skinMaterial} castShadow>
-            <capsuleGeometry args={[0.044, 0.12, 8, 14]} />
+          <mesh geometry={legGeometry} material={skinMaterial} castShadow />
+          <mesh
+            position={[0, 0.045, 0.045]}
+            scale={[0.85, 0.75, 1.25]}
+            material={skinMaterial}
+            castShadow
+          >
+            <capsuleGeometry args={[0.042, 0.11, 8, 16]} />
           </mesh>
         </group>
       ))}
 
-      {/* Clean minimalist studio base garments when no wardrobe piece covers that slot */}
+      {/* Clean minimalist studio base outfit when no wardrobe piece covers that slot */}
       {!hasTop && (
-        <mesh position={[0, 1.78, 0.004]} castShadow>
+        <mesh position={[0, 1.77, 0.004]} castShadow>
           <cylinderGeometry
-            args={[0.21 * metrics.shoulderScale, 0.168 * metrics.waistScale, 0.56, 28]}
+            args={[0.195 * metrics.shoulderScale, 0.15 * metrics.waistScale, 0.52, 32]}
           />
-          <meshPhysicalMaterial color={baseGarmentColor} roughness={0.82} />
+          <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
         </mesh>
       )}
       {!hasBottom && (
-        <group position={[0, 1.24, 0.004]}>
+        <group position={[0, 1.25, 0.004]}>
           <mesh position={[0, 0.08, 0]} castShadow>
             <cylinderGeometry
-              args={[0.175 * metrics.waistScale, 0.198 * metrics.hipScale, 0.22, 24]}
+              args={[0.155 * metrics.waistScale, 0.192 * metrics.hipScale, 0.22, 28]}
             />
-            <meshPhysicalMaterial color={baseGarmentColor} roughness={0.82} />
+            <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
           </mesh>
-          {[-0.105 * metrics.hipScale, 0.105 * metrics.hipScale].map((x) => (
-            <mesh key={x} position={[x, -0.08, 0]} castShadow>
+          {[-0.095 * metrics.hipScale, 0.095 * metrics.hipScale].map((x) => (
+            <mesh key={x} position={[x, -0.07, 0]} castShadow>
               <cylinderGeometry
-                args={[0.088 * metrics.hipScale, 0.082 * metrics.hipScale, 0.22, 18]}
+                args={[0.092 * metrics.hipScale, 0.084 * metrics.hipScale, 0.2, 22]}
               />
-              <meshPhysicalMaterial color={baseGarmentColor} roughness={0.82} />
+              <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
             </mesh>
           ))}
         </group>
@@ -1098,8 +1201,39 @@ export default function AvatarScene3D({
       </Environment>
       <mesh rotation-x={-Math.PI / 2} position={[0, -1.42, 0]} receiveShadow>
         <circleGeometry args={[2.1, 64]} />
-        <meshStandardMaterial color="beige" roughness={0.86} />
+        <meshStandardMaterial color="#e8dfd3" roughness={0.84} />
       </mesh>
+      {isStylized && (
+        <group position={[0, 0.05, -0.78]}>
+          <mesh>
+            <torusGeometry args={[1.38, 0.016, 12, 64, Math.PI]} />
+            <meshStandardMaterial
+              color="#fff6ec"
+              emissive="#ffeedb"
+              emissiveIntensity={1.25}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh position={[-1.38, -0.74, 0]}>
+            <cylinderGeometry args={[0.016, 0.016, 1.48, 12]} />
+            <meshStandardMaterial
+              color="#fff6ec"
+              emissive="#ffeedb"
+              emissiveIntensity={1.25}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh position={[1.38, -0.74, 0]}>
+            <cylinderGeometry args={[0.016, 0.016, 1.48, 12]} />
+            <meshStandardMaterial
+              color="#fff6ec"
+              emissive="#ffeedb"
+              emissiveIntensity={1.25}
+              roughness={0.2}
+            />
+          </mesh>
+        </group>
+      )}
       <Suspense fallback={<Loader />}>
         {avatarUrl ? (
           <ImportedGlbAvatar
