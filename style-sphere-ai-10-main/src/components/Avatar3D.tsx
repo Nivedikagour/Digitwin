@@ -41,7 +41,10 @@ class SceneErrorBoundary extends Component<
 export type GarmentSlotSpec = {
   id?: string;
   name?: string;
+  category?: string;
   color: string;
+  colorName?: string | null;
+  fabric?: string | null;
   imagePath?: string | null;
   imageUrl?: string | null;
 };
@@ -56,6 +59,9 @@ export type Garments = {
 
 export type ResolvedGarmentSlot = {
   color: string;
+  colorName?: string | null;
+  fabric?: string | null;
+  category?: string;
   imageUrl?: string | null;
   name?: string;
 };
@@ -90,7 +96,10 @@ export function garmentsFrom(items: WardrobeItemRow[]): Garments {
       garments[slot] = {
         id: item.id,
         name: item.name,
+        category: item.category,
         color: item.swatch ?? "oklch(0.8 0.02 80)",
+        colorName: item.color,
+        fabric: item.fabric,
         imagePath: item.image_path,
         imageUrl: item.image_url,
       };
@@ -177,6 +186,9 @@ export function Avatar3D({
     slotEntries.forEach(([slot, spec], index) => {
       next[slot] = {
         color: spec.color,
+        colorName: spec.colorName,
+        fabric: spec.fabric,
+        category: spec.category,
         name: spec.name,
         imageUrl: spec.imageUrl ?? signedQueries[index]?.data ?? null,
       };

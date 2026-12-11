@@ -235,227 +235,493 @@ function useGltfModel(url: string | null, fallbackUrl: string | null = null) {
   return { gltf, progress, loadedUrl };
 }
 
-function useGarmentTexture(url: string | null | undefined): THREE.Texture | null {
-  const [texture, setTexture] = useState<THREE.Texture | null>(null);
+const COLOR_WORD_HEX: Array<[string, string]> = [
+  ["black", "#1d1d21"],
+  ["obsidian", "#18181b"],
+  ["espresso", "#3d2820"],
+  ["chocolate", "#4a2e23"],
+  ["brown", "#6b4735"],
+  ["camel", "#b88b61"],
+  ["tan", "#c19870"],
+  ["beige", "#d7c5ae"],
+  ["cream", "#efe7d8"],
+  ["ivory", "#f4efe6"],
+  ["white", "#f6f5f2"],
+  ["silver", "#c5c8ce"],
+  ["charcoal", "#36383e"],
+  ["grey", "#7d8088"],
+  ["gray", "#7d8088"],
+  ["navy", "#1f2c47"],
+  ["denim", "#466794"],
+  ["indigo", "#2e4470"],
+  ["cobalt", "#2955a8"],
+  ["blue", "#4b79b0"],
+  ["sky", "#8cb6de"],
+  ["burgundy", "#5c1d28"],
+  ["maroon", "#5a1e26"],
+  ["wine", "#68202c"],
+  ["crimson", "#9e2431"],
+  ["red", "#b32d34"],
+  ["rust", "#a4492c"],
+  ["terracotta", "#b65a42"],
+  ["coral", "#dc7263"],
+  ["blush", "#e4b4b6"],
+  ["rose", "#c87b86"],
+  ["pink", "#de8fa2"],
+  ["magenta", "#a6306e"],
+  ["plum", "#59284b"],
+  ["purple", "#6e478c"],
+  ["lavender", "#b6a2d4"],
+  ["lilac", "#c2afd9"],
+  ["emerald", "#24664b"],
+  ["forest", "#254a36"],
+  ["olive", "#5d663b"],
+  ["sage", "#8ea086"],
+  ["mint", "#9ec9b8"],
+  ["green", "#3b6e4c"],
+  ["mustard", "#c29232"],
+  ["gold", "#c79e4f"],
+  ["yellow", "#e3c159"],
+  ["peach", "#e5a687"],
+  ["orange", "#d16c37"],
+];
+
+function resolveNamedColor(rawText: string | null | undefined): string | null {
+  if (!rawText) return null;
+  const lower = rawText.toLowerCase();
+  for (const [word, hex] of COLOR_WORD_HEX) {
+    if (lower.includes(word)) return hex;
+  }
+  return null;
+}
+
+function makeLatheGeometry(points: Array<[number, number]>, segments = 36): THREE.LatheGeometry {
+  const curve = new THREE.SplineCurve(points.map(([r, y]) => new THREE.Vector2(r, y)));
+  const sampled = curve.getPoints(28);
+  const geom = new THREE.LatheGeometry(sampled, segments);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Samples the dominant fabric color from the garment photo's center region (skipping
+ * transparent cutout edges and neutral white/cream studio backdrops) without wrapping
+ * rectangular product photos as billboards onto the 3D body.
+ */
+function useSampledGarmentColor(url: string | null | undefined): string | null {
+  const [sampledHex, setSampledHex] = useState<string | null>(null);
 
   useEffect(() => {
     if (!url) {
-      setTexture(null);
+      setSampledHex(null);
       return;
     }
 
     let cancelled = false;
-    const loader = new THREE.TextureLoader();
-    loader.setCrossOrigin("anonymous");
-    loader.load(
-      url,
-      (loaded) => {
-        if (cancelled) {
-          loaded.dispose();
-          return;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const size = 28;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, size, size);
+        const { data } = ctx.getImageData(0, 0, size, size);
+
+        // Estimate background brightness from corner pixels
+        const corners = [0, size - 1, (size - 1) * size, size * size - 1];
+        let bgLuma = 0;
+        let bgCount = 0;
+        for (const idx of corners) {
+          const a = data[idx * 4 + 3];
+          if (a > 200) {
+            bgLuma += (data[idx * 4] + data[idx * 4 + 1] + data[idx * 4 + 2]) / 3;
+            bgCount += 1;
+          }
         }
-        loaded.colorSpace = THREE.SRGBColorSpace;
-        loaded.needsUpdate = true;
-        setTexture(loaded);
-      },
-      undefined,
-      () => {
-        if (!cancelled) setTexture(null);
-      },
-    );
+        const hasOpaqueLightBg = bgCount >= 3 && bgLuma / bgCount > 215;
+
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let count = 0;
+        // Sample center crop [25%..75%] where garment sits
+        const lo = Math.floor(size * 0.25);
+        const hi = Math.ceil(size * 0.75);
+        for (let y = lo; y < hi; y += 1) {
+          for (let x = lo; x < hi; x += 1) {
+            const i = (y * size + x) * 4;
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const a = data[i + 3];
+            if (a < 140) continue;
+            const luma = (r + g + b) / 3;
+            if (hasOpaqueLightBg && luma > 232) continue;
+            rSum += r;
+            gSum += g;
+            bSum += b;
+            count += 1;
+          }
+        }
+        if (count > 4) {
+          const toHex = (n: number) =>
+            Math.max(0, Math.min(255, Math.round(n)))
+              .toString(16)
+              .padStart(2, "0");
+          setSampledHex(`#${toHex(rSum / count)}${toHex(gSum / count)}${toHex(bSum / count)}`);
+        } else {
+          setSampledHex(null);
+        }
+      } catch {
+        setSampledHex(null);
+      }
+    };
+    img.onerror = () => {
+      if (!cancelled) setSampledHex(null);
+    };
+    img.src = url;
 
     return () => {
       cancelled = true;
     };
   }, [url]);
 
-  useEffect(() => {
-    return () => {
-      texture?.dispose();
-    };
-  }, [texture]);
+  return sampledHex;
+}
 
-  return texture;
+function resolveFabricFinish(fabric?: string | null): {
+  roughness: number;
+  sheen: number;
+  metalness: number;
+} {
+  const f = (fabric || "").toLowerCase();
+  if (f.includes("silk") || f.includes("satin") || f.includes("velvet")) {
+    return { roughness: 0.34, sheen: 0.85, metalness: 0.04 };
+  }
+  if (f.includes("leather") || f.includes("faux") || f.includes("patent")) {
+    return { roughness: 0.3, sheen: 0.2, metalness: 0.12 };
+  }
+  if (f.includes("denim") || f.includes("linen") || f.includes("canvas")) {
+    return { roughness: 0.88, sheen: 0.08, metalness: 0.0 };
+  }
+  if (f.includes("knit") || f.includes("wool") || f.includes("cashmere")) {
+    return { roughness: 0.9, sheen: 0.35, metalness: 0.0 };
+  }
+  return { roughness: 0.72, sheen: 0.22, metalness: 0.0 };
 }
 
 function GarmentDrape({
   slot,
   spec,
-  widthScale,
-  waistScale = 1,
-  hipScale = 1,
-  shoulderScale = 1,
+  waistBias = 1,
+  hipBias = 1,
+  shoulderBias = 1,
 }: {
   slot: keyof ResolvedGarments;
   spec: ResolvedGarmentSlot;
-  widthScale: number;
-  waistScale?: number;
-  hipScale?: number;
-  shoulderScale?: number;
+  waistBias?: number;
+  hipBias?: number;
+  shoulderBias?: number;
 }) {
-  const texture = useGarmentTexture(spec.imageUrl);
-  const hasTexture = Boolean(texture);
-  const garmentColor = useMemo(() => toThreeHex(spec.color, "#d6c8bc"), [spec.color]);
-  const lowerName = (spec.name || "").toLowerCase();
+  const sampledColor = useSampledGarmentColor(spec.imageUrl);
+  const garmentColor = useMemo(() => {
+    const named = resolveNamedColor(spec.colorName) ?? resolveNamedColor(spec.name);
+    if (named) return named;
+    if (sampledColor) return sampledColor;
+    return toThreeHex(spec.color, "#d6c8bc");
+  }, [spec.colorName, spec.name, spec.color, sampledColor]);
+
+  const finish = useMemo(() => resolveFabricFinish(spec.fabric), [spec.fabric]);
+  const lowerText = `${spec.name || ""} ${spec.category || ""}`.toLowerCase();
+
+  const bodiceGeo = useMemo(() => {
+    if (slot !== "top" && slot !== "outer") return null;
+    const isOuter = slot === "outer";
+    const isDress = !isOuter && (lowerText.includes("dress") || lowerText.includes("gown"));
+    const isCrop = !isOuter && !isDress && lowerText.includes("crop");
+    const isLongCoat =
+      isOuter &&
+      (lowerText.includes("coat") || lowerText.includes("trench") || lowerText.includes("long"));
+
+    const ease = isOuter ? 0.022 : 0.011;
+    if (isDress) {
+      const isMaxi = lowerText.includes("maxi") || lowerText.includes("gown");
+      const isMini = lowerText.includes("mini");
+      const hemY = isMaxi ? 0.44 : isMini ? 1.04 : 0.76;
+      const hemR = (isMaxi ? 0.34 : isMini ? 0.25 : 0.3) * hipBias;
+      return makeLatheGeometry([
+        [0.125 * shoulderBias, 1.945],
+        [0.168 * shoulderBias, 1.88],
+        [0.184 + ease, 1.77],
+        [0.148 * waistBias + ease, 1.56],
+        [0.194 * hipBias + ease, 1.32],
+        [hemR, hemY],
+      ]);
+    }
+
+    const hemY = isLongCoat ? 0.98 : isOuter ? 1.34 : isCrop ? 1.65 : 1.48;
+    const hemR = isLongCoat
+      ? 0.245 * hipBias
+      : isOuter
+        ? 0.205 * hipBias
+        : isCrop
+          ? 0.156 * waistBias
+          : 0.175 * hipBias;
+
+    return makeLatheGeometry([
+      [0.128 * shoulderBias + (isOuter ? 0.01 : 0), 1.945],
+      [0.174 * shoulderBias + ease, 1.88],
+      [0.182 + ease, 1.77],
+      [0.148 * waistBias + ease, 1.57],
+      [hemR, hemY],
+    ]);
+  }, [slot, lowerText, waistBias, hipBias, shoulderBias]);
+
+  const skirtGeo = useMemo(() => {
+    if (slot !== "bottom") return null;
+    const isSkirt =
+      lowerText.includes("skirt") ||
+      lowerText.includes("mini") ||
+      lowerText.includes("midi") ||
+      lowerText.includes("maxi");
+    if (!isSkirt) return null;
+    const isMaxi = lowerText.includes("maxi");
+    const isMidi = lowerText.includes("midi");
+    const hemY = isMaxi ? 0.42 : isMidi ? 0.74 : 1.04;
+    const hemR = (isMaxi ? 0.33 : isMidi ? 0.285 : 0.245) * hipBias;
+    return makeLatheGeometry([
+      [0.146 * waistBias + 0.008, 1.56],
+      [0.175 * hipBias + 0.01, 1.4],
+      [0.202 * hipBias + 0.01, 1.26],
+      [hemR, hemY],
+    ]);
+  }, [slot, lowerText, waistBias, hipBias]);
+
+  const pelvisGeo = useMemo(() => {
+    if (slot !== "bottom" || skirtGeo) return null;
+    return makeLatheGeometry([
+      [0.146 * waistBias + 0.009, 1.54],
+      [0.172 * hipBias + 0.01, 1.4],
+      [0.19 * hipBias + 0.01, 1.28],
+      [0.125 * hipBias, 1.19],
+    ]);
+  }, [slot, skirtGeo, waistBias, hipBias]);
+
+  const trouserLegGeo = useMemo(() => {
+    if (slot !== "bottom" || skirtGeo) return null;
+    const isShorts = lowerText.includes("short");
+    const isWide =
+      lowerText.includes("wide") ||
+      lowerText.includes("palazzo") ||
+      lowerText.includes("flare") ||
+      lowerText.includes("baggy") ||
+      lowerText.includes("cargo");
+    if (isShorts) {
+      return makeLatheGeometry(
+        [
+          [0.098 * hipBias, 1.23],
+          [0.095 * hipBias, 1.06],
+          [0.092 * hipBias, 0.9],
+        ],
+        24,
+      );
+    }
+    const kneeR = isWide ? 0.088 : 0.072;
+    const ankleR = isWide ? 0.096 : 0.056;
+    return makeLatheGeometry(
+      [
+        [0.099 * hipBias, 1.23],
+        [0.093 * hipBias, 0.96],
+        [kneeR, 0.68],
+        [kneeR * 0.98, 0.48],
+        [ankleR, 0.12],
+      ],
+      24,
+    );
+  }, [slot, skirtGeo, lowerText, hipBias]);
+
+  useEffect(() => {
+    return () => {
+      bodiceGeo?.dispose();
+      skirtGeo?.dispose();
+      pelvisGeo?.dispose();
+      trouserLegGeo?.dispose();
+    };
+  }, [bodiceGeo, skirtGeo, pelvisGeo, trouserLegGeo]);
 
   if (slot === "top" || slot === "outer") {
     const isOuter = slot === "outer";
-    const isDress = !isOuter && (lowerName.includes("dress") || lowerName.includes("gown"));
-    const topRadius = (isOuter ? 0.248 : 0.222) * shoulderScale;
-    const midRadius = (isOuter ? 0.222 : 0.19) * waistScale;
-    const height = isDress ? 1.15 : isOuter ? 0.72 : 0.64;
-    const yPos = isDress ? 1.52 : isOuter ? 1.76 : 1.78;
+    const isSleeveless =
+      !isOuter &&
+      (lowerText.includes("tank") ||
+        lowerText.includes("sleeveless") ||
+        lowerText.includes("camisole") ||
+        lowerText.includes("halter") ||
+        lowerText.includes("strapless"));
+    const isLongSleeve =
+      isOuter ||
+      lowerText.includes("long sleeve") ||
+      lowerText.includes("sweater") ||
+      lowerText.includes("hoodie") ||
+      lowerText.includes("cardigan") ||
+      lowerText.includes("sweatshirt") ||
+      lowerText.includes("knit") ||
+      lowerText.includes("shirt");
 
     return (
-      <group position={[0, yPos, 0.01]}>
-        <mesh castShadow>
-          <cylinderGeometry args={[topRadius, isDress ? 0.33 * hipScale : midRadius, height, 28]} />
-          <meshPhysicalMaterial
-            color={garmentColor}
-            roughness={0.76}
-            clearcoat={0.04}
-            transparent={hasTexture}
-            opacity={hasTexture ? 0.92 : 1}
-          />
-        </mesh>
-        {isOuter && (
-          <>
-            <mesh position={[-0.27 * shoulderScale, 0.06, 0]} rotation={[0, 0, 0.14]} castShadow>
-              <cylinderGeometry args={[0.068, 0.056, 0.56, 16]} />
-              <meshPhysicalMaterial color={garmentColor} roughness={0.76} />
-            </mesh>
-            <mesh position={[0.27 * shoulderScale, 0.06, 0]} rotation={[0, 0, -0.14]} castShadow>
-              <cylinderGeometry args={[0.068, 0.056, 0.56, 16]} />
-              <meshPhysicalMaterial color={garmentColor} roughness={0.76} />
-            </mesh>
-          </>
-        )}
-        {hasTexture && texture && (
-          <mesh position={[0, 0, 0.025]}>
-            <cylinderGeometry
-              args={[
-                topRadius * 1.04,
-                (isDress ? 0.34 * hipScale : midRadius) * 1.04,
-                height * 0.98,
-                32,
-                1,
-                true,
-                -Math.PI * 0.42,
-                Math.PI * 0.84,
-              ]}
-            />
+      <group>
+        {bodiceGeo && (
+          <mesh geometry={bodiceGeo} scale={[1, 1, 0.785]} castShadow receiveShadow>
             <meshPhysicalMaterial
-              map={texture}
-              transparent
-              alphaTest={0.12}
-              roughness={0.72}
-              clearcoat={0.05}
-              side={THREE.DoubleSide}
+              color={garmentColor}
+              roughness={finish.roughness}
+              sheen={finish.sheen}
+              metalness={finish.metalness}
+              clearcoat={0.04}
             />
           </mesh>
         )}
+        {/* Structured front lapels for blazers / coats / jackets */}
+        {isOuter && (
+          <group position={[0, 1.66, 0.142]}>
+            {[-0.052, 0.052].map((x) => (
+              <mesh
+                key={x}
+                position={[x, 0.08, 0]}
+                rotation={[0, 0, x < 0 ? -0.18 : 0.18]}
+                castShadow
+              >
+                <boxGeometry args={[0.042, 0.34, 0.024]} />
+                <meshPhysicalMaterial
+                  color={garmentColor}
+                  roughness={finish.roughness}
+                  sheen={finish.sheen}
+                />
+              </mesh>
+            ))}
+          </group>
+        )}
+        {/* Fitted sleeves aligned along the GLB arm sockets */}
+        {!isSleeveless &&
+          [-1, 1].map((side) => (
+            <group key={side} position={[side * 0.19, 1.98, 0]} rotation={[0, 0, side * -0.11]}>
+              <mesh position={[0, isLongSleeve ? -0.17 : -0.1, 0]} castShadow receiveShadow>
+                <capsuleGeometry
+                  args={[isOuter ? 0.052 : 0.046, isLongSleeve ? 0.25 : 0.11, 10, 18]}
+                />
+                <meshPhysicalMaterial
+                  color={garmentColor}
+                  roughness={finish.roughness}
+                  sheen={finish.sheen}
+                  metalness={finish.metalness}
+                />
+              </mesh>
+              {isLongSleeve && (
+                <mesh
+                  position={[side * 0.018, -0.43, 0.032]}
+                  rotation={[-0.14, 0, side * 0.07]}
+                  castShadow
+                  receiveShadow
+                >
+                  <capsuleGeometry args={[isOuter ? 0.044 : 0.038, 0.22, 10, 18]} />
+                  <meshPhysicalMaterial
+                    color={garmentColor}
+                    roughness={finish.roughness}
+                    sheen={finish.sheen}
+                    metalness={finish.metalness}
+                  />
+                </mesh>
+              )}
+            </group>
+          ))}
       </group>
     );
   }
 
   if (slot === "bottom") {
-    const isSkirt =
-      lowerName.includes("skirt") || lowerName.includes("mini") || lowerName.includes("midi");
-    const isShorts = lowerName.includes("short");
-    const skirtHeight = lowerName.includes("midi") || lowerName.includes("maxi") ? 0.88 : 0.52;
-
-    if (isSkirt) {
+    if (skirtGeo) {
       return (
-        <group position={[0, 1.38 - skirtHeight / 2, 0.01]}>
-          <mesh castShadow>
-            <cylinderGeometry args={[0.2 * waistScale, 0.33 * hipScale, skirtHeight, 28]} />
-            <meshPhysicalMaterial color={garmentColor} roughness={0.8} />
-          </mesh>
-          {hasTexture && texture && (
-            <mesh position={[0, 0, 0.02]}>
-              <cylinderGeometry
-                args={[
-                  0.215 * waistScale,
-                  0.345 * hipScale,
-                  skirtHeight,
-                  32,
-                  1,
-                  true,
-                  -Math.PI * 0.42,
-                  Math.PI * 0.84,
-                ]}
-              />
-              <meshPhysicalMaterial
-                map={texture}
-                transparent
-                alphaTest={0.12}
-                roughness={0.75}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
-          )}
-        </group>
+        <mesh geometry={skirtGeo} scale={[1, 1, 0.82]} castShadow receiveShadow>
+          <meshPhysicalMaterial
+            color={garmentColor}
+            roughness={finish.roughness}
+            sheen={finish.sheen}
+            metalness={finish.metalness}
+          />
+        </mesh>
       );
     }
 
-    const legHeight = isShorts ? 0.38 : 0.96;
-    const legY = isShorts ? 1.18 : 0.88;
-
     return (
-      <group position={[0, legY, 0.01]}>
-        <mesh position={[0, legHeight / 2 - 0.06, 0]} castShadow>
-          <cylinderGeometry args={[0.205 * waistScale, 0.225 * hipScale, 0.16, 24]} />
-          <meshPhysicalMaterial color={garmentColor} roughness={0.82} />
-        </mesh>
-        {[-0.105 * hipScale, 0.105 * hipScale].map((x) => (
-          <mesh key={x} position={[x, -0.04, 0]} castShadow>
-            <cylinderGeometry
-              args={[0.098 * hipScale, (isShorts ? 0.092 : 0.072) * widthScale, legHeight, 20]}
-            />
-            <meshPhysicalMaterial color={garmentColor} roughness={0.82} />
-          </mesh>
-        ))}
-        {hasTexture && texture && (
-          <mesh position={[0, 0, 0.022]}>
-            <cylinderGeometry
-              args={[
-                0.235 * hipScale,
-                (isShorts ? 0.225 : 0.195) * widthScale,
-                legHeight,
-                32,
-                1,
-                true,
-                -Math.PI * 0.42,
-                Math.PI * 0.84,
-              ]}
-            />
+      <group>
+        {pelvisGeo && (
+          <mesh geometry={pelvisGeo} scale={[1, 1, 0.79]} castShadow receiveShadow>
             <meshPhysicalMaterial
-              map={texture}
-              transparent
-              alphaTest={0.12}
-              roughness={0.78}
-              side={THREE.DoubleSide}
+              color={garmentColor}
+              roughness={finish.roughness}
+              sheen={finish.sheen}
+              metalness={finish.metalness}
             />
           </mesh>
         )}
+        {trouserLegGeo &&
+          [-0.095, 0.095].map((x) => (
+            <mesh key={x} geometry={trouserLegGeo} position={[x, 0, 0]} castShadow receiveShadow>
+              <meshPhysicalMaterial
+                color={garmentColor}
+                roughness={finish.roughness}
+                sheen={finish.sheen}
+                metalness={finish.metalness}
+              />
+            </mesh>
+          ))}
       </group>
     );
   }
 
   if (slot === "shoes") {
+    const isHeel =
+      lowerText.includes("heel") || lowerText.includes("pump") || lowerText.includes("stiletto");
     return (
-      <group position={[0, 0.055, 0.045]}>
-        {[-0.11 * hipScale, 0.11 * hipScale].map((x) => (
-          <mesh key={x} position={[x, 0, 0]} castShadow>
-            <capsuleGeometry args={[0.052, 0.14, 8, 16]} />
-            <meshPhysicalMaterial
-              color={hasTexture ? "#ffffff" : garmentColor}
-              map={texture ?? null}
-              transparent={hasTexture}
-              alphaTest={0.08}
-              roughness={0.55}
-            />
-          </mesh>
+      <group>
+        {[-0.095, 0.095].map((x) => (
+          <group key={x} position={[x, 0.036, 0.044]}>
+            {/* Crisp sole */}
+            <mesh
+              position={[0, -0.02, 0]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[1.0, 1.04, 0.34]}
+              castShadow
+            >
+              <capsuleGeometry args={[0.042, 0.125, 8, 16]} />
+              <meshPhysicalMaterial color={isHeel ? garmentColor : "#f6f3ee"} roughness={0.65} />
+            </mesh>
+            {/* Sculpted shoe upper */}
+            <mesh
+              position={[0, 0.005, 0.004]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[0.98, 1.0, 0.76]}
+              castShadow
+            >
+              <capsuleGeometry args={[0.041, 0.12, 10, 16]} />
+              <meshPhysicalMaterial
+                color={garmentColor}
+                roughness={0.45}
+                metalness={finish.metalness}
+              />
+            </mesh>
+            {isHeel && (
+              <mesh position={[0, -0.015, -0.072]} castShadow>
+                <cylinderGeometry args={[0.009, 0.006, 0.055, 10]} />
+                <meshPhysicalMaterial color={garmentColor} roughness={0.3} />
+              </mesh>
+            )}
+          </group>
         ))}
       </group>
     );
@@ -463,24 +729,23 @@ function GarmentDrape({
 
   if (slot === "accessory") {
     return (
-      <mesh position={[0.28 * shoulderScale, 1.38, 0.14]} castShadow>
-        {hasTexture && texture ? (
-          <>
-            <planeGeometry args={[0.3, 0.3]} />
-            <meshPhysicalMaterial
-              map={texture}
-              transparent
-              alphaTest={0.08}
-              side={THREE.DoubleSide}
-            />
-          </>
-        ) : (
-          <>
-            <torusGeometry args={[0.085, 0.022, 12, 24]} />
-            <meshPhysicalMaterial color={garmentColor} roughness={0.32} metalness={0.45} />
-          </>
-        )}
-      </mesh>
+      <group position={[0.255, 1.32, 0.075]} rotation={[0, -0.25, 0.06]}>
+        {/* Structured mini handbag */}
+        <mesh castShadow>
+          <boxGeometry args={[0.14, 0.12, 0.055]} />
+          <meshPhysicalMaterial
+            color={garmentColor}
+            roughness={0.36}
+            metalness={0.08}
+            clearcoat={0.18}
+          />
+        </mesh>
+        {/* Metallic handle / strap */}
+        <mesh position={[0, 0.075, 0]} castShadow>
+          <torusGeometry args={[0.042, 0.006, 10, 24, Math.PI]} />
+          <meshStandardMaterial color="#d4b475" metalness={0.8} roughness={0.25} />
+        </mesh>
+      </group>
     );
   }
 
@@ -741,8 +1006,18 @@ function GltfTwinActor({
     Boolean(garments[slot]),
   );
   const hasTop = Boolean(garments.top || garments.outer);
-  const hasBottom = Boolean(garments.bottom);
+  const topLabel = `${garments.top?.name || ""} ${garments.top?.category || ""}`.toLowerCase();
+  const hasDress = Boolean(
+    garments.top && (topLabel.includes("dress") || topLabel.includes("gown")),
+  );
+  const hasBottom = Boolean(garments.bottom || hasDress);
   const baseGarmentColor = isStylized ? "#efe6dc" : "#dfd4c8";
+
+  const garmentScaleY = isStudioBase ? fit.scale[1] : (2.85 * metrics.heightScale) / 2.5;
+  const garmentScaleXZ = isStudioBase ? fit.scale[0] : garmentScaleY * metrics.widthScale;
+  const waistBias = metrics.waistScale / (metrics.widthScale || 1);
+  const hipBias = metrics.hipScale / (metrics.widthScale || 1);
+  const shoulderBias = metrics.shoulderScale / (metrics.widthScale || 1);
 
   return (
     <group ref={group} position={[0, -1.42, 0]}>
@@ -751,52 +1026,50 @@ function GltfTwinActor({
         <Suspense fallback={null}>
           <GltfHeadAttachment
             url={headUrl}
-            yOffset={isStudioBase ? 2.36 : 2.45}
+            yOffset={(isStudioBase ? 2.34 : 2.45) * metrics.heightScale}
             widthScale={metrics.widthScale}
           />
         </Suspense>
       )}
-      {isStudioBase && !hasTop && (
-        <mesh position={[0, 1.77, 0.004]} castShadow>
-          <cylinderGeometry
-            args={[0.195 * metrics.shoulderScale, 0.15 * metrics.waistScale, 0.52, 32]}
-          />
-          <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
-        </mesh>
-      )}
-      {isStudioBase && !hasBottom && (
-        <group position={[0, 1.25, 0.004]}>
-          <mesh position={[0, 0.08, 0]} castShadow>
-            <cylinderGeometry
-              args={[0.155 * metrics.waistScale, 0.192 * metrics.hipScale, 0.22, 28]}
-            />
+      <group
+        scale={[garmentScaleXZ, garmentScaleY, garmentScaleXZ]}
+        position={isStudioBase ? fit.position : [0, fit.position[1], 0]}
+      >
+        {isStudioBase && !hasTop && (
+          <mesh position={[0, 1.72, 0]} scale={[1, 1, 0.785]} castShadow>
+            <cylinderGeometry args={[0.165 * shoulderBias, 0.148 * waistBias, 0.36, 32]} />
             <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
           </mesh>
-          {[-0.095 * metrics.hipScale, 0.095 * metrics.hipScale].map((x) => (
-            <mesh key={x} position={[x, -0.07, 0]} castShadow>
-              <cylinderGeometry
-                args={[0.092 * metrics.hipScale, 0.084 * metrics.hipScale, 0.2, 22]}
-              />
+        )}
+        {isStudioBase && !hasBottom && (
+          <group>
+            <mesh position={[0, 1.38, 0]} scale={[1, 1, 0.79]} castShadow>
+              <cylinderGeometry args={[0.15 * waistBias, 0.19 * hipBias, 0.24, 28]} />
               <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
             </mesh>
-          ))}
-        </group>
-      )}
-      {activeSlots.map((slot) => {
-        const spec = garments[slot];
-        if (!spec) return null;
-        return (
-          <GarmentDrape
-            key={slot}
-            slot={slot}
-            spec={spec}
-            widthScale={metrics.widthScale}
-            waistScale={metrics.waistScale}
-            hipScale={metrics.hipScale}
-            shoulderScale={metrics.shoulderScale}
-          />
-        );
-      })}
+            {[-0.095, 0.095].map((x) => (
+              <mesh key={x} position={[x, 1.18, 0]} castShadow>
+                <cylinderGeometry args={[0.092 * hipBias, 0.088 * hipBias, 0.14, 22]} />
+                <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
+              </mesh>
+            ))}
+          </group>
+        )}
+        {activeSlots.map((slot) => {
+          const spec = garments[slot];
+          if (!spec) return null;
+          return (
+            <GarmentDrape
+              key={slot}
+              slot={slot}
+              spec={spec}
+              waistBias={waistBias}
+              hipBias={hipBias}
+              shoulderBias={shoulderBias}
+            />
+          );
+        })}
+      </group>
     </group>
   );
 }
