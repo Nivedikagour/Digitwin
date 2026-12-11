@@ -302,11 +302,17 @@ function AddItemSheet({
         source_method: method,
         source_url: sourceUrl.trim() || null,
       });
-      toast.success(
-        method === "album" || method === "camera"
-          ? "Added to owned clothes"
-          : "Added to online finds",
-      );
+      if (!image_path && !resolvedRemoteUrl && (method === "web" || method === "online_store")) {
+        toast.info(
+          "Saved without image — paste a Garment image URL or screenshot to show its photo.",
+        );
+      } else {
+        toast.success(
+          method === "album" || method === "camera"
+            ? "Added to owned clothes"
+            : "Added to online finds",
+        );
+      }
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save");
@@ -319,8 +325,26 @@ function AddItemSheet({
     ? cutout?.originalPreviewUrl
     : (cutout?.previewUrl ?? remotePreviewUrl);
 
+  function handlePasteImage(e: React.ClipboardEvent) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        const pasted = item.getAsFile();
+        if (pasted) {
+          e.preventDefault();
+          void handleFileSelect(pasted);
+          return;
+        }
+      }
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/20 p-3 backdrop-blur-sm sm:items-center">
+    <div
+      onPaste={handlePasteImage}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/20 p-3 backdrop-blur-sm sm:items-center"
+    >
       <div className="glass max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-3xl p-6">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-semibold">

@@ -63,6 +63,9 @@ function extractProductImageFromHtml(html: string, baseUrl: string): string | nu
     /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i,
     /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
     /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image(?::src)?["']/i,
+    /<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i,
+    /"hiRes"\s*:\s*"(https?:\/\/[^"]+)"/i,
+    /"large"\s*:\s*"(https?:\/\/[^"]+)"/i,
     /"image"\s*:\s*"(https?:\/\/[^"]+)"/i,
     /"image"\s*:\s*\[\s*"(https?:\/\/[^"]+)"/i,
   ];
@@ -71,7 +74,8 @@ function extractProductImageFromHtml(html: string, baseUrl: string): string | nu
     const raw = match?.[1]?.trim();
     if (raw) {
       try {
-        return new URL(raw.replace(/&amp;/g, "&"), baseUrl).toString();
+        const normalized = raw.startsWith("//") ? `https:${raw}` : raw;
+        return new URL(normalized.replace(/&amp;/g, "&"), baseUrl).toString();
       } catch {
         // try next
       }
@@ -138,31 +142,42 @@ export const resolveOnlineGarment = createServerFn({ method: "POST" })
         };
       }
 
-      const fetched = await fetchRemoteImage(targetImageUrl, data.sourceUrl);
-      if (data.stripBg) {
-        const stripped = await stripGarmentBackground({
-          imageBytes: fetched.bytes,
-          mimeType: fetched.mimeType,
-          fileName: "online-garment",
-        });
-        if (stripped.ok && stripped.pngBase64) {
-          return {
-            ok: true,
-            resolvedImageUrl: targetImageUrl,
-            imageBase64: stripped.pngBase64,
-            mimeType: "image/png",
-            bgRemoved: true,
-          };
+      try {
+        const fetched = await fetchRemoteImage(targetImageUrl, data.sourceUrl);
+        if (data.stripBg) {
+          const stripped = await stripGarmentBackground({
+            imageBytes: fetched.bytes,
+            mimeType: fetched.mimeType,
+            fileName: "online-garment",
+          });
+          if (stripped.ok && stripped.pngBase64) {
+            return {
+              ok: true,
+              resolvedImageUrl: targetImageUrl,
+              imageBase64: stripped.pngBase64,
+              mimeType: "image/png",
+              bgRemoved: true,
+            };
+          }
         }
-      }
 
-      return {
-        ok: true,
-        resolvedImageUrl: targetImageUrl,
-        imageBase64: Buffer.from(fetched.bytes).toString("base64"),
-        mimeType: fetched.mimeType,
-        bgRemoved: false,
-      };
+        return {
+          ok: true,
+          resolvedImageUrl: targetImageUrl,
+          imageBase64: Buffer.from(fetched.bytes).toString("base64"),
+          mimeType: fetched.mimeType,
+          bgRemoved: false,
+        };
+      } catch {
+        // Store blocked server-side fetch; return resolved image URL so browser <img> can still show it
+        return {
+          ok: true,
+          resolvedImageUrl: targetImageUrl,
+          imageBase64: null,
+          mimeType: "image/jpeg",
+          bgRemoved: false,
+        };
+      }
     } catch (error) {
       return {
         ok: false,

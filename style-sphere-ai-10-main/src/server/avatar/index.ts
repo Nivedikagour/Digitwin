@@ -23,12 +23,18 @@ const ADAPTERS: Record<AvatarProviderId, AvatarProviderAdapter> = {
   "sam3d-body": sam3dBodyAdapter,
 };
 
+function normalizeProviderId(raw?: string): AvatarProviderId {
+  const cleaned = (raw || "avaturn").trim().toLowerCase();
+  if (cleaned === "avatar sdk api" || cleaned === "avatar sdk" || cleaned === "avatar-sdk") {
+    return "avatarsdk";
+  }
+  return cleaned in ADAPTERS ? (cleaned as AvatarProviderId) : "mock";
+}
+
 export function getConfiguredAvatarCapabilities() {
-  const envProvider = (process.env["AVATAR_PROVIDER"] || "avaturn")
-    .trim()
-    .toLowerCase() as AvatarProviderId;
+  const activeProvider = normalizeProviderId(process.env["AVATAR_PROVIDER"]);
   return {
-    activeProvider: envProvider in ADAPTERS ? envProvider : "mock",
+    activeProvider,
     providers: {
       mock: true,
       keenface: keenFaceAdapter.isConfigured(),
@@ -58,9 +64,7 @@ function buildFallbackChain(
     return [mockAvatarAdapter];
   }
 
-  const envDefault = (process.env["AVATAR_PROVIDER"] || "avaturn")
-    .trim()
-    .toLowerCase() as AvatarProviderId;
+  const envDefault = normalizeProviderId(process.env["AVATAR_PROVIDER"]);
 
   const baseOrder: AvatarProviderId[] =
     flow === "video"

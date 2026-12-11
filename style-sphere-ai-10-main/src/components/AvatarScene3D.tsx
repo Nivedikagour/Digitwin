@@ -1,15 +1,8 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import {
-  Environment,
-  Html,
-  Lightformer,
-  OrbitControls,
-  useAnimations,
-  useGLTF,
-  useProgress,
-} from "@react-three/drei";
+import { Environment, Html, Lightformer, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type {
   AvatarVisualStyle,
@@ -18,6 +11,8 @@ import type {
   ResolvedGarments,
 } from "./Avatar3D";
 import type { ProfileRow } from "@/lib/database.types";
+
+const STUDIO_GLB_URL = "/models/studio-twin.glb";
 
 const SKIN_TONE_HEX: Record<string, string> = {
   Fair: "#f3d5c3",
@@ -104,17 +99,6 @@ const CAMERA_PRESETS: Record<
   face: { pos: [0, 1.05, 1.85], target: [0, 0.98, 0] },
 };
 
-function Loader() {
-  const { progress } = useProgress();
-  return (
-    <Html center>
-      <div className="whitespace-nowrap text-xs font-medium text-muted-foreground">
-        Preparing 3D twin · {Math.round(progress)}%
-      </div>
-    </Html>
-  );
-}
-
 function resolveSkinColor(profile?: ProfileRow | null): string {
   if (profile?.avatar_skin_hex && /^#[0-9a-f]{6}$/i.test(profile.avatar_skin_hex)) {
     return profile.avatar_skin_hex;
@@ -193,6 +177,62 @@ function computeBodyMetrics(profile?: ProfileRow | null) {
     widthScale,
     isMale,
   };
+}
+
+/**
+ * Loads a .glb / .gltf 3D model directly using Three.js GLTFLoader with CORS support
+ * and clean fallback handling so invalid or expired URLs never break the canvas.
+ */
+function useGltfModel(url: string | null, fallbackUrl: string | null = null) {
+  const [gltf, setGltf] = useState<GLTF | null>(null);
+  const [progress, setProgress] = useState<number>(0);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!url) {
+      setGltf(null);
+      setLoadedUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loader = new GLTFLoader();
+    loader.setCrossOrigin("anonymous");
+    setProgress(0);
+
+    const loadTarget = (targetUrl: string, allowFallback: boolean) => {
+      loader.load(
+        targetUrl,
+        (loaded) => {
+          if (cancelled) return;
+          setGltf(loaded);
+          setLoadedUrl(targetUrl);
+          setProgress(100);
+        },
+        (evt) => {
+          if (cancelled || !evt.total) return;
+          setProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+        },
+        () => {
+          if (cancelled) return;
+          if (allowFallback && fallbackUrl && targetUrl !== fallbackUrl) {
+            loadTarget(fallbackUrl, false);
+          } else {
+            setGltf(null);
+            setLoadedUrl(null);
+          }
+        },
+      );
+    };
+
+    loadTarget(url, Boolean(fallbackUrl));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [url, fallbackUrl]);
+
+  return { gltf, progress, loadedUrl };
 }
 
 function useGarmentTexture(url: string | null | undefined): THREE.Texture | null {
@@ -447,7 +487,7 @@ function GarmentDrape({
   return null;
 }
 
-function ReconstructedHead({
+function GltfHeadAttachment({
   url,
   yOffset,
   widthScale,
@@ -456,9 +496,11 @@ function ReconstructedHead({
   yOffset: number;
   widthScale: number;
 }) {
-  const { scene } = useGLTF(url);
+  const { gltf } = useGltfModel(url, null);
+
   const headFit = useMemo(() => {
-    const clone = scene.clone(true);
+    if (!gltf?.scene) return null;
+    const clone = gltf.scene.clone(true);
     const box = new THREE.Box3().setFromObject(clone);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
@@ -472,7 +514,9 @@ function ReconstructedHead({
         number,
       ],
     };
-  }, [scene]);
+  }, [gltf]);
+
+  if (!headFit) return null;
 
   return (
     <group position={[0, yOffset, 0.015]} scale={[widthScale, 1, widthScale]}>
@@ -481,402 +525,238 @@ function ReconstructedHead({
   );
 }
 
-function HairSculpt({
-  style,
-  color,
-  isStylized,
-}: {
-  style: string;
-  color: string;
-  isStylized: boolean;
-}) {
-  const lower = style.toLowerCase();
-  if (lower === "bald") return null;
-
-  const matProps = {
-    color,
-    roughness: isStylized ? 0.34 : 0.54,
-    metalness: 0.04,
-    sheen: isStylized ? 0.65 : 0.28,
-    sheenRoughness: 0.4,
-    sheenColor: new THREE.Color("#f5ebff"),
-    clearcoat: isStylized ? 0.14 : 0.04,
-    clearcoatRoughness: 0.35,
-  };
-
-  // Signature Korean-Reels curtain bangs / side-swept wisps
-  const curtainBangs = (
-    <>
-      <mesh position={[-0.068, 0.055, 0.115]} rotation={[0.18, 0.28, 0.42]} castShadow>
-        <capsuleGeometry args={[0.032, 0.095, 8, 16]} />
-        <meshPhysicalMaterial {...matProps} />
-      </mesh>
-      <mesh position={[0.068, 0.055, 0.115]} rotation={[0.18, -0.28, -0.42]} castShadow>
-        <capsuleGeometry args={[0.032, 0.095, 8, 16]} />
-        <meshPhysicalMaterial {...matProps} />
-      </mesh>
-    </>
-  );
-
-  if (lower.includes("short")) {
-    return (
-      <group position={[0, 0.035, -0.015]}>
-        <mesh scale={[1.05, 0.98, 1.07]} castShadow>
-          <sphereGeometry args={[0.146, 32, 26, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
-          <meshPhysicalMaterial {...matProps} />
-        </mesh>
-        {curtainBangs}
-      </group>
-    );
-  }
-
-  if (lower.includes("bun")) {
-    return (
-      <group position={[0, 0.03, -0.01]}>
-        <mesh scale={[1.05, 0.98, 1.07]} castShadow>
-          <sphereGeometry args={[0.147, 32, 26, 0, Math.PI * 2, 0, Math.PI * 0.64]} />
-          <meshPhysicalMaterial {...matProps} />
-        </mesh>
-        <mesh position={[0, 0.145, -0.095]} castShadow>
-          <sphereGeometry args={[0.072, 24, 24]} />
-          <meshPhysicalMaterial {...matProps} />
-        </mesh>
-        {curtainBangs}
-      </group>
-    );
-  }
-
-  // Long / Wavy / Straight / Curly / Braids: layered crown, curtain bangs, silky side strands, flowing back
-  const isCurly = lower.includes("curly") || lower.includes("braid");
-  const isWavy = lower.includes("wavy");
-  const length = lower.includes("braid") ? 0.56 : 0.52;
-  const sideWidth = isCurly ? 0.058 : isWavy ? 0.048 : 0.042;
-
-  return (
-    <group position={[0, 0.03, -0.01]}>
-      <mesh scale={[1.07, 0.98, 1.09]} castShadow>
-        <sphereGeometry args={[0.149, 32, 26, 0, Math.PI * 2, 0, Math.PI * 0.66]} />
-        <meshPhysicalMaterial {...matProps} />
-      </mesh>
-      {curtainBangs}
-      {/* Layered back volume */}
-      <mesh position={[0, -length * 0.4, -0.088]} scale={[1.15, 1, 0.62]} castShadow>
-        <capsuleGeometry args={[isCurly ? 0.145 : 0.125, length * 0.66, 12, 24]} />
-        <meshPhysicalMaterial {...matProps} />
-      </mesh>
-      {/* Left & right silky cheek-framing locks */}
-      <mesh
-        position={[-0.122, -length * 0.34, 0.025]}
-        rotation={[0.06, 0.08, 0.07]}
-        scale={[0.8, 1, 0.85]}
-        castShadow
-      >
-        <capsuleGeometry args={[sideWidth, length * 0.58, 10, 18]} />
-        <meshPhysicalMaterial {...matProps} />
-      </mesh>
-      <mesh
-        position={[0.122, -length * 0.34, 0.025]}
-        rotation={[0.06, -0.08, -0.07]}
-        scale={[0.8, 1, 0.85]}
-        castShadow
-      >
-        <capsuleGeometry args={[sideWidth, length * 0.58, 10, 18]} />
-        <meshPhysicalMaterial {...matProps} />
-      </mesh>
-    </group>
-  );
-}
-
-function useSculptedLatheGeometry(points: Array<[number, number]>, segments = 48) {
-  return useMemo(() => {
-    const curve = new THREE.SplineCurve(points.map(([r, y]) => new THREE.Vector2(r, y)));
-    const sampled = curve.getPoints(36);
-    const geom = new THREE.LatheGeometry(sampled, segments);
-    geom.computeVertexNormals();
-    return geom;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(points), segments]);
-}
-
-function ParametricFashionTwin({
+function GltfTwinActor({
   profile,
   garments,
+  avatarUrl,
   headUrl,
   autoRotate,
   avatarStyle,
 }: {
   profile?: ProfileRow | null;
   garments: ResolvedGarments;
+  avatarUrl?: string | null;
   headUrl?: string | null;
   autoRotate: boolean;
   avatarStyle: AvatarVisualStyle;
 }) {
   const group = useRef<THREE.Group>(null);
+  const targetUrl = avatarUrl || STUDIO_GLB_URL;
+  const { gltf, progress, loadedUrl } = useGltfModel(targetUrl, STUDIO_GLB_URL);
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const originalMaterialsRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(
+    new Map(),
+  );
+
   const isStylized = avatarStyle === "stylized";
+  const isStudioBase = loadedUrl === STUDIO_GLB_URL;
   const metrics = useMemo(() => computeBodyMetrics(profile), [profile]);
-  const skinColor = useMemo(() => new THREE.Color(resolveSkinColor(profile)), [profile]);
-  const hairColor = useMemo(() => resolveHairColor(profile), [profile]);
-  const eyeColor = useMemo(() => resolveEyeColor(profile), [profile]);
 
-  const lipColor = useMemo(() => {
-    return skinColor.clone().lerp(new THREE.Color("#c45b68"), isStylized ? 0.48 : 0.32);
-  }, [skinColor, isStylized]);
+  const scene = useMemo(() => {
+    originalMaterialsRef.current.clear();
+    if (!gltf?.scene) return null;
+    const clone = gltf.scene.clone(true);
+    clone.updateMatrixWorld(true);
+    clone.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+        originalMaterialsRef.current.set(object, object.material);
+      }
+    });
+    return clone;
+  }, [gltf]);
 
-  const blushColor = useMemo(() => {
-    return skinColor.clone().lerp(new THREE.Color("#f08c84"), isStylized ? 0.36 : 0.18);
-  }, [skinColor, isStylized]);
-
-  const skinMaterial = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: skinColor,
-        roughness: isStylized ? 0.34 : 0.48,
-        metalness: 0.0,
-        sheen: isStylized ? 0.62 : 0.24,
-        sheenRoughness: 0.44,
-        sheenColor: skinColor.clone().lerp(new THREE.Color("#ffe5d8"), 0.55),
-        clearcoat: isStylized ? 0.1 : 0.02,
-        clearcoatRoughness: 0.4,
-      }),
-    [skinColor, isStylized],
-  );
-
-  useEffect(() => {
-    return () => skinMaterial.dispose();
-  }, [skinMaterial]);
-
-  // Continuous smooth anatomical torso contour (clavicle -> chest -> tapered waist -> curved hips)
-  const torsoGeometry = useSculptedLatheGeometry([
-    [0.056, 2.08],
-    [0.145 * metrics.shoulderScale, 2.0],
-    [0.192 * metrics.shoulderScale, 1.9],
-    [0.175 * metrics.chestScale, 1.77],
-    [0.142 * metrics.waistScale, 1.56],
-    [0.165 * metrics.hipScale, 1.4],
-    [0.184 * metrics.hipScale, 1.28],
-    [0.12 * metrics.hipScale, 1.18],
-  ]);
-
-  // Smooth sculpted leg contour (thigh -> knee -> calf -> ankle)
-  const legGeometry = useSculptedLatheGeometry(
-    [
-      [0.088 * metrics.hipScale, 1.18],
-      [0.082 * metrics.hipScale, 0.96],
-      [0.058 * metrics.widthScale, 0.72],
-      [0.062 * metrics.widthScale, 0.5],
-      [0.044 * metrics.widthScale, 0.24],
-      [0.036 * metrics.widthScale, 0.08],
-    ],
-    28,
-  );
-
-  // Tapered V-line head contour (crown -> temples -> cheekbones -> delicate V-chin)
-  const headGeometry = useSculptedLatheGeometry(
-    [
-      [0.01, 0.165],
-      [0.105, 0.13],
-      [0.136, 0.055],
-      [0.128, -0.02],
-      [0.098, -0.09],
-      [0.058, -0.142],
-      [0.008, -0.162],
-    ],
-    40,
-  );
-
-  useEffect(() => {
-    return () => {
-      torsoGeometry.dispose();
-      legGeometry.dispose();
-      headGeometry.dispose();
+  const fit = useMemo(() => {
+    if (!scene) {
+      return {
+        scale: [1, 1, 1] as [number, number, number],
+        position: [0, 0, 0] as [number, number, number],
+      };
+    }
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const targetHeight = isStudioBase ? 2.52 : 2.85;
+    const scaleY = (targetHeight * metrics.heightScale) / (size.y || 1);
+    const scaleXZ = scaleY * metrics.widthScale;
+    return {
+      scale: [scaleXZ, scaleY, scaleXZ] as [number, number, number],
+      position: [-center.x * scaleXZ, -box.min.y * scaleY, -center.z * scaleXZ] as [
+        number,
+        number,
+        number,
+      ],
     };
-  }, [torsoGeometry, legGeometry, headGeometry]);
+  }, [scene, isStudioBase, metrics.heightScale, metrics.widthScale]);
 
-  const faceShapeScale = useMemo<[number, number, number]>(() => {
-    const f = (profile?.face_shape || "").toLowerCase();
-    if (f.includes("round")) return [1.05, 0.96, 1.0];
-    if (f.includes("square")) return [1.04, 0.98, 1.02];
-    if (f.includes("long")) return [0.92, 1.07, 0.98];
-    if (f.includes("heart")) return [1.02, 1.0, 0.96];
-    return [0.96, 1.02, 1.0];
-  }, [profile?.face_shape]);
+  // Hide stock head mesh/bone when a reconstructed 3D head GLB is attached
+  useEffect(() => {
+    if (!scene) return;
+    const headNode =
+      scene.getObjectByName("mixamorig:Head") ??
+      scene.getObjectByName("mixamorigHead") ??
+      scene.getObjectByName("Head");
+    if (headNode) {
+      headNode.visible = !headUrl;
+    }
+    return () => {
+      if (headNode) headNode.visible = true;
+    };
+  }, [scene, headUrl]);
+
+  // Apply user's real skin tone, hair color, eye color, and Korean Reels shader polish
+  useEffect(() => {
+    if (!scene) return;
+    const skinColor = new THREE.Color(resolveSkinColor(profile));
+    const hairColor = new THREE.Color(resolveHairColor(profile));
+    const eyeColor = new THREE.Color(resolveEyeColor(profile));
+    const lipColor = skinColor.clone().lerp(new THREE.Color("#c45b68"), isStylized ? 0.45 : 0.3);
+    const createdMaterials: THREE.Material[] = [];
+
+    scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const orig = originalMaterialsRef.current.get(object);
+      if (!orig) return;
+
+      const baseMat = Array.isArray(orig) ? orig[0] : orig;
+      if (!baseMat) return;
+      const matName = `${object.name} ${baseMat.name}`.toLowerCase();
+
+      // For external GLBs (Avaturn / Avatar SDK), keep original textured materials in realistic mode
+      if (!isStudioBase && !isStylized) {
+        object.material = orig;
+        return;
+      }
+
+      const std = baseMat instanceof THREE.MeshStandardMaterial ? baseMat : null;
+
+      if (matName.includes("iris") || matName.includes("pupil")) {
+        const irisMat = new THREE.MeshPhysicalMaterial({
+          color: eyeColor,
+          roughness: 0.06,
+          clearcoat: 1.0,
+        });
+        createdMaterials.push(irisMat);
+        object.material = irisMat;
+        return;
+      }
+
+      if (matName.includes("eye") || matName.includes("cornea")) {
+        const eyeMat = new THREE.MeshPhysicalMaterial({
+          color: std?.map ? std.color : "#fcfaf8",
+          map: std?.map ?? null,
+          roughness: 0.08,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+        });
+        createdMaterials.push(eyeMat);
+        object.material = eyeMat;
+        return;
+      }
+
+      if (matName.includes("lip")) {
+        const lipMat = new THREE.MeshPhysicalMaterial({
+          color: lipColor,
+          roughness: 0.28,
+          clearcoat: 0.35,
+        });
+        createdMaterials.push(lipMat);
+        object.material = lipMat;
+        return;
+      }
+
+      if (matName.includes("hair") || matName.includes("brow") || matName.includes("lash")) {
+        const hairMat = new THREE.MeshPhysicalMaterial({
+          color: hairColor,
+          map: std?.map ?? null,
+          roughness: isStylized ? 0.38 : 0.54,
+          sheen: isStylized ? 0.6 : 0.25,
+          sheenRoughness: 0.42,
+          sheenColor: new THREE.Color("#f5ebff"),
+        });
+        createdMaterials.push(hairMat);
+        object.material = hairMat;
+        return;
+      }
+
+      const stylizedMat = new THREE.MeshPhysicalMaterial({
+        color: std?.map ? std.color.clone().lerp(skinColor, 0.25) : skinColor,
+        map: std?.map ?? null,
+        normalMap: std?.normalMap ?? null,
+        roughness: isStylized ? 0.36 : 0.48,
+        metalness: 0.0,
+        sheen: isStylized ? 0.58 : 0.22,
+        sheenRoughness: 0.45,
+        sheenColor: skinColor.clone().lerp(new THREE.Color("#ffe5d8"), 0.52),
+        clearcoat: isStylized ? 0.08 : 0.02,
+        clearcoatRoughness: 0.4,
+      });
+      createdMaterials.push(stylizedMat);
+      object.material = stylizedMat;
+    });
+
+    return () => {
+      createdMaterials.forEach((m) => m.dispose());
+    };
+  }, [scene, isStudioBase, isStylized, profile]);
+
+  // Play embedded GLTF animation (if external avatar has one)
+  useEffect(() => {
+    if (!scene || !gltf?.animations?.length) return;
+    const mixer = new THREE.AnimationMixer(scene);
+    mixerRef.current = mixer;
+    const action = mixer.clipAction(gltf.animations[0]);
+    action.reset().fadeIn(0.35).play();
+    action.timeScale = 0.2;
+    return () => {
+      mixer.stopAllAction();
+      mixerRef.current = null;
+    };
+  }, [scene, gltf]);
 
   useFrame((state, rawDelta) => {
-    if (!group.current) return;
     const delta = Math.min(rawDelta, 0.05);
+    mixerRef.current?.update(delta);
+    if (!group.current) return;
     if (autoRotate) {
-      group.current.rotation.y += delta * 0.14;
+      group.current.rotation.y += delta * 0.13;
     }
     const t = state.clock.elapsedTime;
-    group.current.position.y = -1.42 + Math.sin(t * 1.4) * 0.007;
+    group.current.position.y = -1.42 + Math.sin(t * 1.4) * 0.006;
   });
+
+  if (!scene) {
+    return (
+      <Html center>
+        <div className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+          Loading 3D twin · {progress}%
+        </div>
+      </Html>
+    );
+  }
 
   const activeSlots = (["bottom", "top", "outer", "shoes", "accessory"] as const).filter((slot) =>
     Boolean(garments[slot]),
   );
-
   const hasTop = Boolean(garments.top || garments.outer);
   const hasBottom = Boolean(garments.bottom);
   const baseGarmentColor = isStylized ? "#efe6dc" : "#dfd4c8";
 
   return (
-    <group ref={group} position={[0, -1.42, 0]} scale={[1, metrics.heightScale, 1]}>
-      {/* Head: either reconstructed 3D head GLB or sculpted Korean-Reels editorial head + hair */}
-      {headUrl ? (
+    <group ref={group} position={[0, -1.42, 0]}>
+      <primitive object={scene} scale={fit.scale} position={fit.position} />
+      {headUrl && (
         <Suspense fallback={null}>
-          <ReconstructedHead url={headUrl} yOffset={2.36} widthScale={metrics.widthScale} />
+          <GltfHeadAttachment
+            url={headUrl}
+            yOffset={isStudioBase ? 2.36 : 2.45}
+            widthScale={metrics.widthScale}
+          />
         </Suspense>
-      ) : (
-        <group position={[0, 2.34, 0.01]} scale={faceShapeScale}>
-          {/* Sculpted V-line head */}
-          <mesh
-            geometry={headGeometry}
-            scale={[0.98, 1, 0.96]}
-            material={skinMaterial}
-            castShadow
-          />
-          {/* Ears */}
-          <mesh
-            position={[-0.125, -0.012, -0.01]}
-            scale={[0.38, 0.8, 0.55]}
-            material={skinMaterial}
-          >
-            <sphereGeometry args={[0.03, 12, 12]} />
-          </mesh>
-          <mesh position={[0.125, -0.012, -0.01]} scale={[0.38, 0.8, 0.55]} material={skinMaterial}>
-            <sphereGeometry args={[0.03, 12, 12]} />
-          </mesh>
-          {/* Soft Korean editorial cheek blush */}
-          {[-0.068, 0.068].map((bx, i) => (
-            <mesh key={i} position={[bx, -0.034, 0.102]} scale={[1.2, 0.75, 0.4]}>
-              <sphereGeometry args={[0.022, 12, 12]} />
-              <meshStandardMaterial
-                color={blushColor}
-                roughness={0.85}
-                transparent
-                opacity={0.45}
-              />
-            </mesh>
-          ))}
-          {/* Expressive glossy Korean 3D eyes + upper lash line + catchlights + brows */}
-          {[-0.044, 0.044].map((ex, i) => (
-            <group key={i} position={[ex, 0.016, 0.114]}>
-              {/* Sclera */}
-              <mesh scale={[1.22, 0.84, 0.52]}>
-                <sphereGeometry args={[0.02, 18, 18]} />
-                <meshPhysicalMaterial color="#fcfaf8" roughness={0.08} clearcoat={1} />
-              </mesh>
-              {/* Iris */}
-              <mesh position={[0, -0.001, 0.008]} scale={[1, 1.05, 0.6]}>
-                <sphereGeometry args={[0.012, 16, 16]} />
-                <meshPhysicalMaterial color={eyeColor} roughness={0.06} clearcoat={1} />
-              </mesh>
-              {/* Pupil */}
-              <mesh position={[0, -0.001, 0.013]}>
-                <sphereGeometry args={[0.0055, 12, 12]} />
-                <meshBasicMaterial color="#140f12" />
-              </mesh>
-              {/* Glossy Reels eye catchlights */}
-              <mesh position={[0.0045, 0.005, 0.0155]}>
-                <sphereGeometry args={[0.003, 8, 8]} />
-                <meshBasicMaterial color="#ffffff" />
-              </mesh>
-              <mesh position={[-0.004, -0.004, 0.015]}>
-                <sphereGeometry args={[0.0016, 8, 8]} />
-                <meshBasicMaterial color="#ffffff" />
-              </mesh>
-              {/* Curved upper eyelash / eyeliner wing */}
-              <mesh
-                position={[0, 0.009, 0.004]}
-                rotation={[0.2, 0, ex < 0 ? 0.1 : -0.1]}
-                scale={[1.25, 0.45, 0.7]}
-              >
-                <torusGeometry args={[0.018, 0.0032, 8, 18, Math.PI]} />
-                <meshStandardMaterial color="#1a1417" roughness={0.4} />
-              </mesh>
-              {/* Delicate arched brow */}
-              <mesh position={[0, 0.032, -0.002]} rotation={[0, 0, ex < 0 ? 0.1 : -0.1]}>
-                <capsuleGeometry args={[0.0038, 0.026, 4, 8]} />
-                <meshStandardMaterial color={hairColor} roughness={0.65} />
-              </mesh>
-            </group>
-          ))}
-          {/* Refined petite nose bridge */}
-          <mesh position={[0, -0.018, 0.125]} rotation={[0.14, 0, 0]} material={skinMaterial}>
-            <capsuleGeometry args={[0.009, 0.024, 6, 12]} />
-          </mesh>
-          {/* Gradient rose-tinted lips */}
-          <mesh position={[0, -0.072, 0.112]} scale={[1.35, 0.55, 0.65]}>
-            <sphereGeometry args={[0.017, 16, 16]} />
-            <meshPhysicalMaterial color={lipColor} roughness={0.26} clearcoat={0.38} />
-          </mesh>
-          {/* Tailored 3D Hair */}
-          <HairSculpt
-            style={profile?.hair_style || (metrics.isMale ? "Short" : "Wavy")}
-            color={hairColor}
-            isStylized={isStylized}
-          />
-        </group>
       )}
-
-      {/* Slender Neck */}
-      <mesh position={[0, 2.13, 0]} material={skinMaterial} castShadow>
-        <cylinderGeometry args={[0.052, 0.06, 0.19, 24]} />
-      </mesh>
-
-      {/* Seamless sculpted torso (shoulders -> chest -> tapered waist -> hips) */}
-      <mesh
-        geometry={torsoGeometry}
-        scale={[1, 1, 0.76 * (metrics.chestScale / metrics.shoulderScale)]}
-        material={skinMaterial}
-        castShadow
-      />
-
-      {/* Graceful poised arms + hands */}
-      {[-1, 1].map((side) => (
-        <group
-          key={side}
-          position={[side * 0.19 * metrics.shoulderScale, 1.98, 0]}
-          rotation={[0.04, 0, side * -0.11]}
-        >
-          <mesh position={[0, -0.17, 0]} material={skinMaterial} castShadow>
-            <capsuleGeometry args={[0.039 * metrics.widthScale, 0.27, 10, 18]} />
-          </mesh>
-          <mesh
-            position={[side * 0.018, -0.45, 0.035]}
-            rotation={[-0.14, 0, side * 0.07]}
-            material={skinMaterial}
-            castShadow
-          >
-            <capsuleGeometry args={[0.031 * metrics.widthScale, 0.25, 10, 18]} />
-          </mesh>
-          <mesh
-            position={[side * 0.028, -0.63, 0.06]}
-            scale={[0.78, 1.25, 0.55]}
-            material={skinMaterial}
-          >
-            <sphereGeometry args={[0.034, 14, 14]} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Sculpted legs + feet */}
-      {[-0.095 * metrics.hipScale, 0.095 * metrics.hipScale].map((x, idx) => (
-        <group key={idx} position={[x, 0, 0]}>
-          <mesh geometry={legGeometry} material={skinMaterial} castShadow />
-          <mesh
-            position={[0, 0.045, 0.045]}
-            scale={[0.85, 0.75, 1.25]}
-            material={skinMaterial}
-            castShadow
-          >
-            <capsuleGeometry args={[0.042, 0.11, 8, 16]} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Clean minimalist studio base outfit when no wardrobe piece covers that slot */}
-      {!hasTop && (
+      {isStudioBase && !hasTop && (
         <mesh position={[0, 1.77, 0.004]} castShadow>
           <cylinderGeometry
             args={[0.195 * metrics.shoulderScale, 0.15 * metrics.waistScale, 0.52, 32]}
@@ -884,7 +764,7 @@ function ParametricFashionTwin({
           <meshPhysicalMaterial color={baseGarmentColor} roughness={0.78} />
         </mesh>
       )}
-      {!hasBottom && (
+      {isStudioBase && !hasBottom && (
         <group position={[0, 1.25, 0.004]}>
           <mesh position={[0, 0.08, 0]} castShadow>
             <cylinderGeometry
@@ -901,194 +781,6 @@ function ParametricFashionTwin({
             </mesh>
           ))}
         </group>
-      )}
-
-      {/* Selected wardrobe pieces draped onto the twin */}
-      {activeSlots.map((slot) => {
-        const spec = garments[slot];
-        if (!spec) return null;
-        return (
-          <GarmentDrape
-            key={slot}
-            slot={slot}
-            spec={spec}
-            widthScale={metrics.widthScale}
-            waistScale={metrics.waistScale}
-            hipScale={metrics.hipScale}
-            shoulderScale={metrics.shoulderScale}
-          />
-        );
-      })}
-    </group>
-  );
-}
-
-function ImportedGlbAvatar({
-  profile,
-  garments,
-  avatarUrl,
-  headUrl,
-  autoRotate,
-  avatarStyle,
-}: {
-  profile?: ProfileRow | null;
-  garments: ResolvedGarments;
-  avatarUrl: string;
-  headUrl?: string | null;
-  autoRotate: boolean;
-  avatarStyle: AvatarVisualStyle;
-}) {
-  const group = useRef<THREE.Group>(null);
-  const { scene, animations } = useGLTF(avatarUrl);
-  const { actions } = useAnimations(animations, scene);
-  const originalMaterialsRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(
-    new Map(),
-  );
-
-  const metrics = useMemo(() => computeBodyMetrics(profile), [profile]);
-
-  const fit = useMemo(() => {
-    scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(scene);
-    const center = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3());
-    const scaleY = (2.85 * metrics.heightScale) / (size.y || 1);
-    const scaleXZ = scaleY * metrics.widthScale;
-    scene.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.castShadow = true;
-        object.receiveShadow = true;
-        if (!originalMaterialsRef.current.has(object)) {
-          originalMaterialsRef.current.set(object, object.material);
-        }
-      }
-    });
-    return {
-      scale: [scaleXZ, scaleY, scaleXZ] as [number, number, number],
-      position: [-center.x * scaleXZ, -box.min.y * scaleY, -center.z * scaleXZ] as [
-        number,
-        number,
-        number,
-      ],
-    };
-  }, [scene, metrics.heightScale, metrics.widthScale]);
-
-  useEffect(() => {
-    const headBone =
-      scene.getObjectByName("mixamorig:Head") ??
-      scene.getObjectByName("mixamorigHead") ??
-      scene.getObjectByName("Head");
-    if (headBone) {
-      if (headUrl) {
-        headBone.scale.setScalar(0.0001);
-      } else {
-        headBone.scale.set(1, 1, 1);
-      }
-    }
-    return () => {
-      if (headBone) headBone.scale.set(1, 1, 1);
-    };
-  }, [scene, headUrl]);
-
-  useEffect(() => {
-    const skinColor = new THREE.Color(resolveSkinColor(profile));
-    const hairColor = new THREE.Color(resolveHairColor(profile));
-    const createdMaterials: THREE.Material[] = [];
-
-    scene.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const orig = originalMaterialsRef.current.get(object);
-      if (!orig) return;
-
-      if (avatarStyle !== "stylized") {
-        object.material = orig;
-        return;
-      }
-
-      const meshName = `${object.name} ${Array.isArray(orig) ? "" : orig.name}`.toLowerCase();
-      const isEye =
-        meshName.includes("eye") || meshName.includes("cornea") || meshName.includes("iris");
-      const isHair =
-        meshName.includes("hair") || meshName.includes("brow") || meshName.includes("lash");
-      const baseMat = Array.isArray(orig) ? orig[0] : orig;
-      if (!baseMat) return;
-
-      if (isEye) {
-        const eyeMat = new THREE.MeshPhysicalMaterial({
-          color: baseMat instanceof THREE.MeshStandardMaterial ? baseMat.color : "#ffffff",
-          map: baseMat instanceof THREE.MeshStandardMaterial ? baseMat.map : null,
-          roughness: 0.08,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
-        });
-        createdMaterials.push(eyeMat);
-        object.material = eyeMat;
-        return;
-      }
-
-      if (isHair) {
-        const hairMat = new THREE.MeshPhysicalMaterial({
-          color: hairColor,
-          map: baseMat instanceof THREE.MeshStandardMaterial ? baseMat.map : null,
-          roughness: 0.5,
-          sheen: 0.4,
-          sheenRoughness: 0.48,
-          sheenColor: new THREE.Color("#f3e8ff"),
-        });
-        createdMaterials.push(hairMat);
-        object.material = hairMat;
-        return;
-      }
-
-      const std = baseMat instanceof THREE.MeshStandardMaterial ? baseMat : null;
-      const stylizedMat = new THREE.MeshPhysicalMaterial({
-        color: std?.map ? std.color.clone().lerp(skinColor, 0.28) : skinColor,
-        map: std?.map ?? null,
-        normalMap: std?.normalMap ?? null,
-        roughness: 0.42,
-        metalness: 0.0,
-        sheen: 0.48,
-        sheenRoughness: 0.5,
-        sheenColor: skinColor.clone().lerp(new THREE.Color("#ffd9c8"), 0.45),
-        clearcoat: 0.06,
-        clearcoatRoughness: 0.45,
-      });
-      createdMaterials.push(stylizedMat);
-      object.material = stylizedMat;
-    });
-
-    return () => {
-      createdMaterials.forEach((m) => m.dispose());
-    };
-  }, [scene, avatarStyle, profile]);
-
-  useEffect(() => {
-    const action = Object.values(actions)[0];
-    if (!action) return;
-    action.reset().fadeIn(0.4).play();
-    action.timeScale = 0.2;
-    return () => {
-      action.fadeOut(0.2);
-    };
-  }, [actions]);
-
-  useFrame((_, rawDelta) => {
-    if (!autoRotate) return;
-    const delta = Math.min(rawDelta, 0.05);
-    if (group.current) group.current.rotation.y += delta * 0.12;
-  });
-
-  const activeSlots = (["bottom", "top", "outer", "shoes", "accessory"] as const).filter((slot) =>
-    Boolean(garments[slot]),
-  );
-
-  return (
-    <group ref={group} position={[0, -1.42, 0]}>
-      <primitive object={scene} scale={fit.scale} position={fit.position} />
-      {headUrl && (
-        <Suspense fallback={null}>
-          <ReconstructedHead url={headUrl} yOffset={2.45} widthScale={metrics.widthScale} />
-        </Suspense>
       )}
       {activeSlots.map((slot) => {
         const spec = garments[slot];
@@ -1234,25 +926,15 @@ export default function AvatarScene3D({
           </mesh>
         </group>
       )}
-      <Suspense fallback={<Loader />}>
-        {avatarUrl ? (
-          <ImportedGlbAvatar
-            profile={profile}
-            garments={garments}
-            avatarUrl={avatarUrl}
-            headUrl={headUrl}
-            autoRotate={autoRotate}
-            avatarStyle={avatarStyle}
-          />
-        ) : (
-          <ParametricFashionTwin
-            profile={profile}
-            garments={garments}
-            headUrl={headUrl}
-            autoRotate={autoRotate}
-            avatarStyle={avatarStyle}
-          />
-        )}
+      <Suspense fallback={null}>
+        <GltfTwinActor
+          profile={profile}
+          garments={garments}
+          avatarUrl={avatarUrl}
+          headUrl={headUrl}
+          autoRotate={autoRotate}
+          avatarStyle={avatarStyle}
+        />
       </Suspense>
       <CameraRig preset={cameraPreset} controlsRef={controlsRef} />
       <OrbitControls
